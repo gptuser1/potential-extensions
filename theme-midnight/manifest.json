@@ -1,0 +1,11 @@
+{
+  "id": "theme-midnight",
+  "name": "午夜蓝",
+  "version": "1.0.0",
+  "entry": "main",
+  "type": "theme",
+  "theme": "theme.css",
+  "color": "#7AA2FF",
+  "description": "深蓝毛玻璃主题：冷色光晕、更圆的面板、更柔的模糊",
+  "permissions": []
+}

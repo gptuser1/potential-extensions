@@ -115,8 +115,39 @@ README.md                  仓库说明
 | `description` | 否 | 一句话说明 |
 | `shortcuts` | 否 | 长按菜单，最多 12 条，`path` 以 `/` 开头 |
 | `desktop` | 否 | `{"card": "/card", "group": "工具"}` |
+| `type` | 否 | `"theme"` = 主题包（纯样式、不占桌面图标）；省略或 `"app"` = 普通扩展 |
+| `theme` | 否 | 主题 CSS 路径，相对扩展根（仅 `type=theme` 用）；文件须存在且列进 `files` |
 
 `id`、`entry`、`web` 写错会让扩展进入 `invalid`，不会执行代码。图标不存在只影响显示。
+
+### 3.1 主题包手顺（`type=theme`）
+
+主题包是一种特殊扩展：纯 CSS、不占桌面图标，装后在「设置 → 个性化 → 主题包」选中即覆盖桌面样式。样式完全外挂、内核源码不变（oh-my-zsh 式换肤）。需要内核 **0.7.3+**。
+
+1. **定 id**：`theme-<名字>`，例如 `theme-midnight`，仍须满足 §0 的正则。
+2. **建目录**：`theme-<名字>/` 下放三份文件——`manifest.json`、`theme.css`、`main.py`。
+3. **写清单**：`"type": "theme"` + `"theme": "theme.css"`；`entry` 仍填 `main`，`main.py` 用空 `setup(ctx): pass` 占位（装载流程要求入口存在）；`permissions` 用 `[]`。
+4. **写主题**：`theme.css` 注入在内置样式之后，同名规则天然覆盖。优先只覆写变量，需要更细的控制再写选择器（见下表）。
+5. **登记**：`index.json` 像普通扩展加一条，`"type": "theme"`，`files` 必须含 `theme.css`。
+6. **自检与验证**：§8 脚本通过；到 App「设置 → 个性化 → 主题包」选中验证生效，选「内置」回落到默认样式。
+
+主题包不注册路由、不 import、不进沙箱，只是一份 CSS 文本。两个定制层：
+
+**变量层（推荐，只改变量即可整体换肤）：**
+
+| 变量 | 作用 |
+|---|---|
+| `--bg` `--panel` `--panel2` `--line` | 底色 / 面板 / 面板二级 / 描边 |
+| `--text` `--dim` `--accent` | 文字 / 次要文字 / 强调色 |
+| `--ok` `--warn` `--err` | 状态色 |
+| `--glass` `--glass-bd` | 毛玻璃面板背景 / 描边 |
+| `--glow1` `--glow2` | 页面背景两处光晕颜色 |
+| `--pane-radius` `--pane-blur` `--pane-sat` | 面板圆角 / 模糊 / 饱和度 |
+| `--pane-pad` `--pane-gap` | 面板内边距 / 面板间距 |
+
+**选择器层（按需）：** `.grp` 分组面板、`.gh` 分组标题、`.grid` / `.grid.listview` 宫格/列表容器、`.ti` 图标底块、`.tn` / `.tsub` 名称/副标题、`.card` 数值卡片、`.edbar` 编辑条、`header` 顶栏。
+
+**约束：** 注入前内核会断开 `</style`、去掉 `@import` 与 `expression/javascript:`，单个 CSS 上限 256 KB——别写这些构造，否则会被清洗掉。主题被禁用或从仓库移除后自动回落内置样式，`ui.skin` 里的选择值保留（下次装回来仍生效）。完整规范见主仓 [`docs/THEMES.md`](https://github.com/gptuser1/potential/blob/main/docs/THEMES.md)。
 
 ## 4. main.py 与生命周期
 
@@ -336,6 +367,8 @@ PY
 ## 10. 参考
 
 - 示例扩展：[`remote-demo/`](remote-demo/)（路由、KV、页面、卡片、SVG 图标）
+- 示例主题包：[`theme-midnight/`](theme-midnight/)（type=theme + theme.css，套 §3.1 模板）
 - 人类完整指南：
   [docs/EXTENSIONS.md](https://github.com/gptuser1/potential/blob/main/docs/EXTENSIONS.md)
+- 主题规范：[docs/THEMES.md](https://github.com/gptuser1/potential/blob/main/docs/THEMES.md)
 - 仓库清单示例：[`index.json`](index.json)

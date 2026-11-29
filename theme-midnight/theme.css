@@ -1,0 +1,27 @@
+/* 午夜蓝主题包。
+   只覆盖变量即可换肤；需要更细的控制时再写选择器（见 docs/THEMES.md）。
+   这些规则会被注入到基础样式之后，因此同名选择器天然覆盖内置值。 */
+
+:root{
+  --bg:#080C18;
+  --panel:#121A2C;
+  --panel2:#1A243B;
+  --line:#263452;
+  --text:#E6EDFF;
+  --dim:#8394B8;
+  --accent:#7AA2FF;
+  --glass:rgba(18,26,46,.60);
+  --glass-bd:rgba(122,162,255,.16);
+  --glow1:rgba(90,130,255,.20);
+  --glow2:rgba(170,110,255,.14);
+  --pane-radius:22px;
+  --pane-blur:20px;
+  --pane-sat:160%;
+  --pane-pad:16px 14px 18px;
+  --pane-gap:18px;
+}
+
+/* 图标底色与分组标题也跟着冷色走 */
+.ti{ box-shadow:0 2px 0 rgba(255,255,255,.06) inset, 0 6px 18px rgba(0,0,0,.3); }
+.gh{ letter-spacing:1px; }
+.card{ background:rgba(18,26,46,.72); }

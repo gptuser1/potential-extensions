@@ -143,6 +143,21 @@
         "main.py",
         "web/index.html"
       ]
+    },
+    {
+      "id": "theme-midnight",
+      "name": "午夜蓝主题",
+      "version": "1.0.0",
+      "description": "深蓝毛玻璃主题包，纯样式不影响桌面逻辑",
+      "color": "#7AA2FF",
+      "type": "theme",
+      "permissions": [],
+      "path": "theme-midnight",
+      "files": [
+        "manifest.json",
+        "main.py",
+        "theme.css"
+      ]
     }
   ]
 }

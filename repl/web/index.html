@@ -131,6 +131,15 @@ function esc(s){
   ));
 }
 
+// 结果格式化：数组/对象用紧凑 JSON，避免 String([]) 变成空串。
+function fmt(v){
+  if (v === null) return 'None';
+  if (Array.isArray(v) || (typeof v === 'object')) {
+    try { return JSON.stringify(v); } catch(e){ return String(v); }
+  }
+  return String(v);
+}
+
 function flash(msg, kind){
   // 用一条临时 entry 显示轻提示
   const d = document.createElement('div');
@@ -149,7 +158,7 @@ function render(d){
   if (d.stdout) h += '<div class="stream stdout">' + esc(d.stdout) + '</div>';
   if (d.stderr) h += '<div class="stream stderr">' + esc(d.stderr) + '</div>';
   if (d.ok && d.showed && d.result !== null)
-    h += '<div class="stream result"><span class="lbl">=&gt;</span>' + esc(d.result) + '</div>';
+    h += '<div class="stream result"><span class="lbl">=&gt;</span>' + esc(fmt(d.result)) + '</div>';
   if (!d.ok && d.error)
     h += '<div class="stream error">' + esc(d.error) + '</div>';
   if (d.ms != null)
@@ -202,7 +211,8 @@ code.addEventListener('keydown', e => {
 $('#chips').addEventListener('click', e => {
   const c = e.target.closest('.chip');
   if (!c) return;
-  code.value = c.dataset.c;
+  // data-c 里的 \n 是字面反斜杠+n，还原成真实换行再填入。
+  code.value = c.dataset.c.replace(/\\n/g, '\n');
   code.focus();
   run();
 });

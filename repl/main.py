@@ -83,6 +83,18 @@ def run(code):
         else:
             with redirect_stdout(out), redirect_stderr(err):
                 exec(compile(tree, "<repl>", "exec"), _ns)
+    except SystemExit as e:
+        # exit()/quit()/sys.exit() 抛 SystemExit（BaseException 子类）。
+        # 不接住会打断内核这次 HTTP 派发，前端看到 "Failed to fetch"。
+        # 单独接住它、绝不碰 CallTimeout（看门狗要靠它穿透来停死循环）。
+        return {
+            "ok": False,
+            "stdout": out.getvalue(),
+            "stderr": err.getvalue(),
+            "error": "SystemExit: 已忽略退出调用（REPL 里 exit() 不会结束内核）",
+            "ms": round((time.perf_counter() - started) * 1000, 1),
+            "vars": sorted(k for k in _ns if not k.startswith("__")),
+        }
     except Exception:
         # 只捕获 Exception：watchdog 的 CallTimeout 是 BaseException，
         # 会穿透到这里由内核处理（停扩展），符合预期。

@@ -6,10 +6,19 @@ Potential App 的远端扩展源。App 内置地址：
 https://github.com/gptuser1/potential-extensions
 ```
 
+## 开发扩展
+
+面向 AI coding agent 的完整作业手顺：[**AGENTS.md**](AGENTS.md)。
+
+它包含仓库约定、`manifest.json` 校验规则、`ctx` 速查、网页规范、发布检查清单和
+一段可直接运行的自检脚本。人类可读的完整版在
+[Potential 主仓库 docs/EXTENSIONS.md](https://github.com/gptuser1/potential/blob/main/docs/EXTENSIONS.md)。
+
 ## 目录约定
 
 ```
 index.json                 仓库清单
+AGENTS.md                  AI Agent 开发手顺
 <path>/manifest.json       每个扩展一个目录
 <path>/main.py
 <path>/web/...
@@ -51,4 +60,4 @@ index.json                 仓库清单
 ## 镜像
 
 App 会按内置镜像顺序尝试 `raw.githubusercontent.com`，例如 ghfast.top、ghproxy.cn、
-gh-proxy.com；用户也可以自定义镜像前缀或含 `{url}` 的模板。仓库本身不需要做镜像适配。
+gh-proxy.com、jsDelivr；用户也可以自定义镜像前缀或含 `{url}` 的模板。仓库本身不需要做镜像适配。

@@ -10,6 +10,8 @@
 connect_timeout / read_timeout 都压在 3 秒，结果行数封顶。
 """
 
+import datetime
+import decimal
 import json
 
 from .pymysql import connect
@@ -28,6 +30,24 @@ class ConfigError(Exception):
 
 def _error(status, message):
     return status, {"ok": False, "error": message}
+
+
+def _jsonable(v):
+    """把 PyMySQL 的原生值转成一定能被 json.dumps 序列化的形式。
+
+    MySQL 的 DECIMAL → decimal.Decimal、DATE/DATETIME → datetime、BLOB → bytes，
+    内核用 json.dumps 序列化响应，这些类型会直接抛 TypeError 变成 HTTP 500。
+    统一在这里收敛，所有接口都经过 _query，一处修全部受益。
+    """
+    if isinstance(v, decimal.Decimal):
+        return float(v)
+    if isinstance(v, datetime.datetime):
+        return v.isoformat(sep=" ")
+    if isinstance(v, (datetime.date, datetime.time)):
+        return v.isoformat()
+    if isinstance(v, (bytes, bytearray)):
+        return v.decode("utf-8", "replace")
+    return v
 
 
 def _load(ctx):
@@ -55,7 +75,7 @@ def _query(ctx, sql, args=None, cap=MAX_ROWS):
         cur.execute(sql, args or ())
         if cur.description:
             columns = [d[0] for d in cur.description]
-            rows = [list(r) for r in cur.fetchmany(cap)]
+            rows = [[_jsonable(x) for x in r] for r in cur.fetchmany(cap)]
             return columns, rows, None
         conn.commit()
         return None, None, cur.rowcount
@@ -201,7 +221,7 @@ def setup(ctx):
                     % (table, PAGE_SIZE, (page - 1) * PAGE_SIZE)
                 )
                 columns = [d[0] for d in cur.description]
-                data = [list(r) for r in cur.fetchmany(PAGE_SIZE)]
+                data = [[_jsonable(x) for x in r] for r in cur.fetchmany(PAGE_SIZE)]
             finally:
                 conn.close()
         except ConfigError as exc:

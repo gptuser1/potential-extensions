@@ -57,6 +57,9 @@ AGENTS.md                  AI Agent 开发手顺
 |---|---|---|
 | `remote-demo` | 远端示例 | 验证远端获取、页面、图标、KV 与桌面卡片 |
 | `wordcards` | 单词卡 | 导入 CSV，按单元和顺序过单词卡 |
+| `counter` | 计数器 | 订阅 `demo.*` 累加事件，读取脉冲状态 |
+| `lab` | 能力实验室 | 逐项验证 kv / fs / db / http / notify / task / port |
+| `pulse` | 脉冲 | 向总线发 `demo.tick`，展示跨扩展事件与共享存储 |
 
 ## 镜像
 

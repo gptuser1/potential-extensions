@@ -1,0 +1,18 @@
+{
+  "id": "counter",
+  "name": "计数器",
+  "version": "1.0.0",
+  "entry": "main",
+  "web": "web/index.html",
+  "color": "#3DDC84",
+  "description": "订阅 demo.*，每收到一个事件就把总数 +1；能读到脉冲写下的最近一次",
+  "permissions": [
+    "bus",
+    "store",
+    "service"
+  ],
+  "desktop": {
+    "card": "/card",
+    "group": "演示"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "id": "lab",
+  "name": "能力实验室",
+  "version": "1.0.0",
+  "entry": "main",
+  "web": "web/index.html",
+  "color": "#4C8DFF",
+  "description": "逐项验证 B3 的能力面：kv / fs / db / http / notify / task / port",
+  "permissions": [
+    "net",
+    "notify",
+    "task",
+    "port"
+  ],
+  "desktop": {
+    "group": "工具"
+  }
+}

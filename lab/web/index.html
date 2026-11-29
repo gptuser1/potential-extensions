@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>能力实验室</title>
+<style>
+:root{
+  --bg:#0B0D10; --panel:#151A20; --panel2:#1B2129; --line:#252C35;
+  --text:#E8ECF2; --dim:#7F8B99; --accent:#4C8DFF;
+  --ok:#3DDC84; --err:#FF5C5C; --r:14px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--text)}
+body{
+  font:15px/1.5 -apple-system,"Noto Sans SC","PingFang SC",system-ui,sans-serif;
+  padding:0 0 calc(30px + env(safe-area-inset-bottom));
+  overscroll-behavior-y:contain;
+}
+header{
+  position:sticky;top:0;z-index:10;
+  padding:calc(18px + env(safe-area-inset-top)) 16px 12px;
+  background:linear-gradient(180deg,#0B0D10 74%,rgba(11,13,16,.9));
+  backdrop-filter:blur(10px);
+}
+h1{margin:0;font-size:21px;font-weight:650;letter-spacing:.2px}
+.sub{margin-top:4px;color:var(--dim);font-size:12px}
+main{padding:4px 12px 0;display:flex;flex-direction:column;gap:12px}
+
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+button{
+  font:inherit;color:var(--text);background:var(--panel);
+  border:1px solid var(--line);border-radius:12px;
+  padding:11px 10px;cursor:pointer;transition:background .15s,border-color .15s;
+  display:flex;align-items:center;gap:8px;min-height:46px;
+}
+button:active{background:#232B34}
+button:disabled{opacity:.45}
+button .t{font-size:14px;font-weight:550}
+button .s{font-size:10.5px;color:var(--dim);margin-left:auto;
+  font-family:ui-monospace,Menlo,monospace}
+button.primary{
+  grid-column:1/-1;justify-content:center;
+  background:rgba(76,141,255,.14);border-color:rgba(76,141,255,.42);color:#9CC0FF;
+  font-weight:600;
+}
+button.busy{opacity:.6}
+
+.field{display:flex;flex-direction:column;gap:6px}
+.field label{font-size:11.5px;color:var(--dim);padding-left:2px}
+.field input{
+  font:13px/1.4 ui-monospace,Menlo,monospace;
+  background:var(--panel);color:var(--text);
+  border:1px solid var(--line);border-radius:10px;padding:10px 12px;
+  outline:none;width:100%;
+}
+.field input:focus{border-color:rgba(76,141,255,.5)}
+.row{display:grid;grid-template-columns:1fr 96px;gap:8px}
+
+#out{display:flex;flex-direction:column;gap:10px}
+.card{
+  background:var(--panel);border:1px solid var(--line);border-radius:var(--r);
+  overflow:hidden;animation:in .2s ease both;
+}
+@keyframes in{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+.ch{
+  display:flex;align-items:center;gap:8px;
+  padding:10px 13px;border-bottom:1px solid var(--line);
+}
+.ch b{font-size:13.5px;font-weight:600}
+.ch .ms{color:var(--dim);font-size:11px;
+  font-family:ui-monospace,Menlo,monospace;margin-left:auto}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--dim);flex:0 0 auto}
+.dot.ok{background:var(--ok)}
+.dot.err{background:var(--err)}
+pre{
+  margin:0;padding:11px 13px 13px;overflow:auto;max-height:320px;
+  font:11.5px/1.62 ui-monospace,Menlo,Consolas,monospace;
+  color:#B9C4D0;white-space:pre-wrap;word-break:break-word;
+}
+.empty{
+  padding:40px 20px;text-align:center;color:var(--dim);font-size:13px;
+  border:1px dashed var(--line);border-radius:var(--r);line-height:1.8;
+}
+.foot{margin:6px 4px 0;color:#4B535C;font-size:11px;
+  font-family:ui-monospace,Menlo,monospace;word-break:break-all;line-height:1.7}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>能力实验室</h1>
+  <div class="sub">B3 的验收面板 · 每一项都直连内核</div>
+</header>
+
+<main>
+  <div class="grid">
+    <button class="primary" data-run="all"><span class="t">全部跑一遍</span></button>
+    <button data-run="kv"><span class="t">键值</span><span class="s">kv</span></button>
+    <button data-run="fs"><span class="t">文件</span><span class="s">fs</span></button>
+    <button data-run="db"><span class="t">数据库</span><span class="s">db</span></button>
+    <button data-run="port"><span class="t">端口</span><span class="s">port</span></button>
+    <button data-run="notify"><span class="t">通知</span><span class="s">notify</span></button>
+    <button data-run="task"><span class="t">定时</span><span class="s">task</span></button>
+    <button data-run="deps" style="grid-column:1/-1"><span class="t">预置依赖</span><span class="s">requests · pillow</span></button>
+  </div>
+
+  <div class="field">
+    <label>网络请求的地址（ctx.http）</label>
+    <div class="row">
+      <input id="url" value="https://example.com/" spellcheck="false" autocapitalize="off">
+      <button data-run="http" style="justify-content:center"><span class="t">请求</span></button>
+    </div>
+  </div>
+
+  <div class="field">
+    <label>定时任务延迟（秒）</label>
+    <input id="seconds" value="5" inputmode="numeric">
+  </div>
+
+  <div id="out">
+    <div class="empty">
+      点上面任意一项，结果会出现在这里。<br>
+      第一次用建议先点「全部跑一遍」。
+    </div>
+  </div>
+
+  <div class="foot" id="foot"></div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const out = $('out');
+let seq = 0;
+
+function esc(s){
+  return String(s ?? '').replace(/[&<>"']/g, c =>
+    ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+const LABEL = {
+  all:'全部跑一遍', kv:'键值 kv', fs:'文件 fs', db:'数据库 db',
+  http:'网络 http', notify:'通知 notify', task:'定时 task', port:'端口 port',
+  deps:'预置依赖'
+};
+
+function addCard(name){
+  if(out.querySelector('.empty')) out.innerHTML = '';
+  const el = document.createElement('article');
+  el.className = 'card';
+  el.dataset.id = ++seq;
+  el.innerHTML = `<div class="ch">
+      <span class="dot"></span><b>${esc(LABEL[name] || name)}</b>
+      <span class="ms">…</span>
+    </div><pre>运行中</pre>`;
+  out.prepend(el);
+  return el;
+}
+
+function fill(el, ok, ms, payload){
+  el.querySelector('.dot').className = 'dot ' + (ok ? 'ok' : 'err');
+  el.querySelector('.ms').textContent = ms + ' ms';
+  el.querySelector('pre').textContent =
+    typeof payload === 'string' ? payload : JSON.stringify(payload, null, 2);
+}
+
+async function run(name){
+  const el = addCard(name);
+  const t0 = performance.now();
+  try{
+    let path = `api/${name}`, opts = {};
+
+    if(name === 'http'){
+      const url = $('url').value.trim();
+      path = `api/http?url=${encodeURIComponent(url)}`;
+    }else if(name === 'task'){
+      const s = $('seconds').value.trim() || '5';
+      path = `api/task?seconds=${encodeURIComponent(s)}`;
+    }
+
+    const r = await fetch(path, {cache:'no-store', ...opts});
+    const ct = r.headers.get('content-type') || '';
+    const data = ct.includes('json')
+      ? await r.json()
+      : {ok:false, error:(await r.text()).slice(0,400)};
+
+    fill(el, r.ok && data.ok !== false, Math.round(performance.now() - t0), data);
+  }catch(e){
+    fill(el, false, Math.round(performance.now() - t0),
+      {ok:false, error:String(e && e.message || e)});
+  }
+}
+
+document.addEventListener('click', ev => {
+  const btn = ev.target.closest('button[data-run]');
+  if(!btn || btn.disabled) return;
+  const name = btn.dataset.run;
+  if(name === 'all'){
+    out.innerHTML = '';
+    for(const n of ['kv','fs','db','port','http','notify','task']){
+      setTimeout(() => run(n), 60 * ['kv','fs','db','port','http','notify','task'].indexOf(n));
+    }
+    return;
+  }
+  btn.classList.add('busy');
+  run(name).finally(() => btn.classList.remove('busy'));
+});
+
+$('foot').textContent = location.origin + ' · ' + location.pathname;
+</script>
+</body>
+</html>

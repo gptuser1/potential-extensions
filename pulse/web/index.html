@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>脉冲</title>
+<style>
+:root{
+  --bg:#0B0D10; --panel:#151A20; --panel2:#1B2129; --line:#252C35;
+  --text:#E8ECF2; --dim:#7F8B99; --amber:#FFB020; --r:14px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--text)}
+body{
+  font:15px/1.5 -apple-system,"Noto Sans SC","PingFang SC",system-ui,sans-serif;
+  padding:0 16px calc(28px + env(safe-area-inset-bottom));min-height:100vh;
+}
+header{padding:calc(16px + env(safe-area-inset-top)) 0 0}
+h1{margin:0 0 4px;font-size:18px;font-weight:600}
+.sub{color:var(--dim);font-size:12.5px;line-height:1.6}
+
+.fire{
+  margin:22px 0 18px;width:100%;padding:26px 20px;border-radius:18px;
+  border:1px solid rgba(255,176,32,.42);background:rgba(255,176,32,.12);
+  color:#FFD48A;font:600 19px/1.3 -apple-system,system-ui,sans-serif;
+  cursor:pointer;transition:transform .1s,background .15s;
+}
+.fire:active{transform:scale(.985);background:rgba(255,176,32,.2)}
+.fire:disabled{opacity:.5}
+.fire small{display:block;font-weight:400;font-size:12px;color:#C79A55;margin-top:5px}
+
+.grid{display:flex;gap:10px;margin-bottom:14px}
+.card{
+  flex:1;background:var(--panel);border:1px solid var(--line);
+  border-radius:var(--r);padding:13px 14px;
+}
+.card .k{font-size:11.5px;color:var(--dim);letter-spacing:.4px}
+.card .v{
+  margin-top:2px;font:600 26px/1.25 ui-monospace,Menlo,monospace;
+  font-variant-numeric:tabular-nums;
+}
+.card .v.sm{font-size:15px;padding-top:8px;color:#B9C4D0}
+
+.block{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);
+  padding:12px 14px;margin-bottom:12px}
+.block .k{font-size:11.5px;color:var(--dim);margin-bottom:6px}
+.block pre{
+  margin:0;font:12.5px/1.6 ui-monospace,Menlo,monospace;color:#B9C4D0;
+  white-space:pre-wrap;word-break:break-word;
+}
+.who{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
+.who span.link{cursor:pointer;color:#A8C8FF;border-color:rgba(76,141,255,.4)}
+.who span.link:active{background:rgba(76,141,255,.18)}
+.who span{
+  font-size:11.5px;color:#A8C8FF;background:rgba(76,141,255,.12);
+  border:1px solid rgba(76,141,255,.3);border-radius:7px;padding:2px 8px;
+}
+.hint{color:#4B535C;font-size:11.5px;line-height:1.75;margin-top:6px}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>脉冲</h1>
+  <div class="sub">往总线发一个 <code>demo.tick</code>，谁订阅了谁收到</div>
+</header>
+
+<button class="fire" id="fire">发一次<small>发布后立即返回，不等任何订阅者</small></button>
+
+<div class="grid">
+  <div class="card"><div class="k">已发送</div><div class="v" id="sent">0</div></div>
+  <div class="card"><div class="k">此刻订阅者</div><div class="v" id="subs">0</div></div>
+</div>
+
+<div class="block">
+  <div class="k">正在听 demo.tick 的扩展</div>
+  <div class="who" id="who"><span>（无）</span></div>
+</div>
+
+<div class="block">
+  <div class="k">最近一次发布</div>
+  <pre id="last">还没有发过</pre>
+</div>
+
+<div class="hint">点上面的 counter 直接跳过去。事件不排队等人：<br>
+  如果计数器没加载，这次发布就真的没人收到。</div>
+
+<script>
+const $ = s => document.querySelector(s);
+let busy = false;
+
+function fmtTime(t){
+  if(!t) return '—';
+  const d = new Date(t * 1000);
+  return d.toLocaleTimeString('zh-CN', {hour12: false});
+}
+
+function render(d){
+  $('#sent').textContent = d.sent || 0;
+  const subs = d.listeners || [];
+  $('#subs').textContent = subs.length;
+  // 订阅者点得动：这就是 FR-7.6 的入口——从 A 跳到 B，返回回到 A 的原页
+  $('#who').innerHTML = subs.length
+    ? subs.map(s => `<span class="link" data-id="${s.owner}">${s.owner} · ${s.pattern} ›</span>`).join('')
+    : '<span>（无）</span>';
+  $('#who').querySelectorAll('.link').forEach(el => {
+    el.onclick = () => {
+      if(window.Shell && window.Shell.open) window.Shell.open(el.dataset.id, '/');
+    };
+  });
+
+  const l = d.last;
+  $('#last').textContent = l
+    ? `n=${l.n}  at=${fmtTime(l.at)}  listeners=${l.listeners}`
+    : '还没有发过';
+}
+
+async function load(){
+  try{
+    const r = await fetch('api/state', {cache:'no-store'});
+    render(await r.json());
+  }catch(_){ /* 页面轮询失败不打扰用户，下一轮再说 */ }
+}
+
+async function fire(){
+  if(busy) return;
+  busy = true;
+  const b = $('#fire');
+  b.disabled = true;
+  try{
+    const r = await fetch('api/fire', {method:'POST', cache:'no-store'});
+    const d = await r.json();
+    if(!d.ok) throw new Error(d.error || 'HTTP ' + r.status);
+    b.querySelector('small').textContent =
+      d.listeners ? `已广播给 ${d.listeners} 个订阅者` : '没有订阅者，这次没人收到';
+    setTimeout(() => {
+      b.querySelector('small').textContent = '发布后立即返回，不等任何订阅者';
+    }, 2600);
+    await load();
+  }catch(e){
+    b.querySelector('small').textContent = '发布失败：' + e.message;
+    setTimeout(() => {
+      b.querySelector('small').textContent = '发布后立即返回，不等任何订阅者';
+    }, 3600);
+  }finally{
+    busy = false;
+    b.disabled = false;
+  }
+}
+
+$('#fire').onclick = fire;
+load();
+setInterval(load, 2000);
+
+// 桌面快捷方式「发一次」：?fire=1
+if(new URLSearchParams(location.search).get('fire') === '1'){
+  setTimeout(() => {
+    fire();
+    history.replaceState(null, '', location.pathname);
+  }, 150);
+}
+</script>
+</body>
+</html>

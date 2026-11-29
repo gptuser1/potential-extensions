@@ -39,6 +39,61 @@
         "web/study.html",
         "web/study.js"
       ]
+    },
+    {
+      "id": "counter",
+      "name": "计数器",
+      "version": "1.0.0",
+      "description": "订阅 demo.*，每收到一个事件就把总数 +1；能读到脉冲写下的最近一次",
+      "color": "#3DDC84",
+      "permissions": [
+        "bus",
+        "store",
+        "service"
+      ],
+      "path": "counter",
+      "files": [
+        "manifest.json",
+        "main.py",
+        "web/index.html"
+      ]
+    },
+    {
+      "id": "lab",
+      "name": "能力实验室",
+      "version": "1.0.0",
+      "description": "逐项验证 B3 的能力面：kv / fs / db / http / notify / task / port",
+      "color": "#4C8DFF",
+      "permissions": [
+        "net",
+        "notify",
+        "task",
+        "port"
+      ],
+      "path": "lab",
+      "files": [
+        "manifest.json",
+        "main.py",
+        "web/index.html"
+      ]
+    },
+    {
+      "id": "pulse",
+      "name": "脉冲",
+      "version": "1.0.0",
+      "description": "每按一次往总线发一个 demo.tick，演示跨扩展事件与共享存储",
+      "color": "#FFB020",
+      "permissions": [
+        "bus",
+        "store",
+        "service"
+      ],
+      "path": "pulse",
+      "files": [
+        "manifest.json",
+        "main.py",
+        "web/index.html"
+      ]
     }
   ]
 }

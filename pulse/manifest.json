@@ -1,0 +1,24 @@
+{
+  "id": "pulse",
+  "name": "脉冲",
+  "version": "1.0.0",
+  "entry": "main",
+  "web": "web/index.html",
+  "color": "#FFB020",
+  "description": "每按一次往总线发一个 demo.tick，演示跨扩展事件与共享存储",
+  "permissions": [
+    "bus",
+    "store",
+    "service"
+  ],
+  "desktop": {
+    "card": "/card",
+    "group": "演示"
+  },
+  "shortcuts": [
+    {
+      "name": "发一次",
+      "path": "/?fire=1"
+    }
+  ]
+}

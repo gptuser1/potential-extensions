@@ -1,0 +1,13 @@
+{
+  "id": "mysql-client",
+  "name": "MySQL 客户端",
+  "version": "1.0.0",
+  "entry": "main",
+  "permissions": [],
+  "web": "web/index.html",
+  "color": "#00758F",
+  "description": "连接 MySQL，浏览表结构、分页看数据、跑即时 SQL",
+  "desktop": {
+    "group": "工具"
+  }
+}

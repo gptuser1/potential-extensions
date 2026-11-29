@@ -1,0 +1,539 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#0B0D10">
+<title>2048</title>
+<style>
+:root{
+  --bg:#0B0D10; --panel:#151A20; --panel2:#1B2129; --line:#252C35;
+  --text:#E8ECF2; --dim:#7F8B99; --warm:#F2B179;
+  --gap:clamp(7px,2.2vmin,11px);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{
+  margin:0;min-height:100vh;min-height:100dvh;
+  background:radial-gradient(120% 90% at 50% 0%,#1A2028 0%,var(--bg) 58%);
+  color:var(--text);
+  font:15px/1.5 -apple-system,"Noto Sans SC","PingFang SC",system-ui,sans-serif;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  padding:calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));
+  overscroll-behavior:none;user-select:none;-webkit-user-select:none;
+}
+.app{width:min(100%,440px);display:flex;flex-direction:column;gap:13px}
+header{display:flex;align-items:flex-end;gap:12px}
+.brand{flex:1;min-width:0}
+h1{
+  margin:0;font-size:30px;line-height:1.1;font-weight:800;letter-spacing:.5px;
+  background:linear-gradient(135deg,#F9D976,#F2B179 55%,#F67C5F);
+  -webkit-background-clip:text;background-clip:text;color:transparent;
+}
+.brand p{margin:3px 0 0;color:var(--dim);font-size:12px}
+.scores{display:flex;gap:8px}
+.score{
+  min-width:72px;padding:6px 12px;text-align:center;
+  background:var(--panel);border:1px solid var(--line);border-radius:11px;
+}
+.score span{display:block;font-size:10.5px;color:var(--dim);letter-spacing:.4px}
+.score b{font-size:18px;font-weight:650;font-variant-numeric:tabular-nums}
+.score.best b{color:var(--warm)}
+
+.board{
+  position:relative;width:min(100%,440px);
+  width:min(100%,440px,calc(100dvh - 210px));aspect-ratio:1;
+  margin:0 auto;padding:var(--gap);background:var(--panel2);
+  border:1px solid var(--line);border-radius:18px;
+  touch-action:none;overflow:hidden;
+  box-shadow:0 18px 40px rgba(0,0,0,.35),0 1px 0 rgba(255,255,255,.04) inset;
+}
+.cells{
+  position:absolute;inset:var(--gap);display:grid;
+  grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(4,1fr);gap:var(--gap);
+}
+.cells i{background:#11161B;border-radius:10px}
+#tiles{position:absolute;inset:var(--gap)}
+
+.tile{
+  position:absolute;left:0;top:0;
+  width:calc((100% - 3*var(--gap))/4);height:calc((100% - 3*var(--gap))/4);
+  display:grid;place-items:center;border-radius:10px;
+  font-family:ui-rounded,-apple-system,"Noto Sans SC","PingFang SC",system-ui,sans-serif;
+  font-weight:700;font-variant-numeric:tabular-nums;
+  transform:translate(
+    calc(var(--c)*(100% + var(--gap))),
+    calc(var(--r)*(100% + var(--gap)))
+  );
+  transition:transform .13s cubic-bezier(.3,.7,.4,1);
+  will-change:transform;
+}
+.tile span{display:block;line-height:1}
+.tile.new span{animation:appear .16s ease both}
+.tile.pop span{animation:pop .18s ease}
+@keyframes appear{
+  from{opacity:0;transform:scale(.3)}
+  to{opacity:1;transform:scale(1)}
+}
+@keyframes pop{
+  0%{transform:scale(1)}
+  45%{transform:scale(1.14)}
+  100%{transform:scale(1)}
+}
+.v2{background:#EEE4DA;color:#776E65}
+.v4{background:#EDE0C8;color:#776E65}
+.v8{background:#F2B179;color:#fff}
+.v16{background:#F59563;color:#fff}
+.v32{background:#F67C5F;color:#fff}
+.v64{background:#F65E3B;color:#fff}
+.v128{background:#EDCF72;color:#fff}
+.v256{background:#EDCC61;color:#fff}
+.v512{background:#EDC850;color:#fff}
+.v1024{background:#EDC53F;color:#fff}
+.v2048{background:#EDC22E;color:#fff;box-shadow:0 0 26px rgba(237,194,46,.45)}
+.vbig{background:#3C3A32;color:#F9D976}
+
+.overlay{
+  position:absolute;inset:0;z-index:5;display:none;place-items:center;
+  padding:26px;text-align:center;border-radius:18px;
+  background:rgba(11,13,16,.68);backdrop-filter:blur(4px);
+}
+.overlay.on{display:grid}
+.ovt{
+  font-size:27px;font-weight:800;letter-spacing:.5px;margin-bottom:5px;
+  background:linear-gradient(135deg,#F9D976,#F2B179 60%,#F67C5F);
+  -webkit-background-clip:text;background-clip:text;color:transparent;
+}
+.overlay p{margin:0 0 18px;color:var(--dim);font-size:13px}
+
+.bar{display:flex;align-items:center;gap:8px}
+button{
+  font:inherit;color:var(--text);background:var(--panel2);
+  border:1px solid var(--line);border-radius:11px;
+  padding:10px 16px;cursor:pointer;transition:background .15s,border-color .15s;
+}
+button:active{background:#232B34}
+button.primary{
+  background:rgba(242,177,121,.14);border-color:rgba(242,177,121,.4);color:#F6C99A;
+}
+button:disabled{opacity:.35;cursor:default}
+.bar .hint{margin-left:auto;color:#5C6773;font-size:11.5px;white-space:nowrap}
+.foot{margin:0;text-align:center;color:#4B535C;font-size:11px}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand">
+      <h1>2048</h1>
+      <p>滑动合并，冲到 2048</p>
+    </div>
+    <div class="scores">
+      <div class="score"><span>得分</span><b id="score">0</b></div>
+      <div class="score best"><span>最高</span><b id="best">0</b></div>
+    </div>
+  </header>
+
+  <div class="board" id="board">
+    <div class="cells">
+      <i></i><i></i><i></i><i></i>
+      <i></i><i></i><i></i><i></i>
+      <i></i><i></i><i></i><i></i>
+      <i></i><i></i><i></i><i></i>
+    </div>
+    <div id="tiles"></div>
+    <div class="overlay" id="overlay">
+      <div>
+        <div class="ovt" id="ovTitle"></div>
+        <p id="ovText"></p>
+        <button class="primary" id="ovBtn"></button>
+      </div>
+    </div>
+  </div>
+
+  <div class="bar">
+    <button class="primary" id="newBtn">新游戏</button>
+    <button id="undoBtn" disabled>撤销</button>
+    <span class="hint">滑动 / 方向键</span>
+  </div>
+  <p class="foot">进度自动保存 · 最高分由内核保存</p>
+</div>
+
+<script>
+const N = 4;
+const $ = s => document.querySelector(s);
+const tilesBox = $('#tiles');
+const board = $('#board');
+const overlay = $('#overlay');
+
+let grid = emptyGrid();
+let score = 0;
+let best = 0;
+let nextId = 1;
+let over = false;
+let won = false;
+let lock = false;
+let history = [];
+let overlayAction = null;
+let saveTimer = null;
+let saving = false;
+let dirty = false;
+
+const DIRS = {left:[0,-1], right:[0,1], up:[-1,0], down:[1,0]};
+
+function emptyGrid(){
+  return Array.from({length:N}, () => Array(N).fill(null));
+}
+function inside(r, c){
+  return r >= 0 && r < N && c >= 0 && c < N;
+}
+function flat(){
+  return grid.flat().map(t => t ? t.value : 0);
+}
+function validBoard(b){
+  if(!Array.isArray(b) || b.length !== 16) return false;
+  return b.every(v => Number.isInteger(v) && v >= 0 && v <= 1048576
+    && (v === 0 || (v & (v - 1)) === 0));
+}
+
+function api(path, opt = {}){
+  return fetch(path, {
+    headers: {'Content-Type': 'application/json'},
+    ...opt,
+  }).then(async r => {
+    const d = await r.json().catch(() => ({}));
+    if(!r.ok || d.ok === false) throw new Error(d.error || ('HTTP ' + r.status));
+    return d;
+  });
+}
+
+function colorClass(v){
+  return [2,4,8,16,32,64,128,256,512,1024,2048].includes(v) ? 'v' + v : 'vbig';
+}
+
+function setVal(el, v){
+  el.className = 'tile ' + colorClass(v);
+  const span = document.createElement('span');
+  span.textContent = v;
+  el.replaceChildren(span);
+  const len = String(v).length;
+  el.style.fontSize = len <= 2 ? 'clamp(24px,8.4vmin,40px)'
+    : len === 3 ? 'clamp(19px,6.6vmin,32px)'
+    : 'clamp(15px,5.2vmin,26px)';
+}
+
+function position(el, r, c){
+  el.style.setProperty('--r', r);
+  el.style.setProperty('--c', c);
+}
+
+function makeTile(t, isNew){
+  const el = document.createElement('div');
+  el.id = 't' + t.id;
+  position(el, t.r, t.c);
+  setVal(el, t.value);
+  if(isNew) el.classList.add('new');
+  tilesBox.appendChild(el);
+  return el;
+}
+
+function addRandom(){
+  const spots = [];
+  for(let r = 0; r < N; r++)
+    for(let c = 0; c < N; c++)
+      if(!grid[r][c]) spots.push([r, c]);
+  if(!spots.length) return false;
+  const [r, c] = spots[Math.floor(Math.random() * spots.length)];
+  const t = {id: nextId++, value: Math.random() < 0.9 ? 2 : 4, r, c};
+  grid[r][c] = t;
+  makeTile(t, true);
+  return true;
+}
+
+function updateHUD(){
+  if(score > best) best = score;
+  $('#score').textContent = score;
+  $('#best').textContent = best;
+  $('#undoBtn').disabled = lock || !history.length;
+}
+
+function hideOverlay(){
+  overlay.classList.remove('on');
+  overlayAction = null;
+}
+
+function showOverlay(title, text, label, action){
+  $('#ovTitle').textContent = title;
+  $('#ovText').textContent = text;
+  $('#ovBtn').textContent = label;
+  overlayAction = action;
+  overlay.classList.add('on');
+}
+
+$('#ovBtn').onclick = () => {
+  const action = overlayAction;
+  hideOverlay();
+  if(action) action();
+};
+
+function showGameOver(){
+  over = true;
+  showOverlay('无路可走', '本局得分 ' + score, '再来一局', fresh);
+}
+
+function showWin(){
+  won = true;
+  showOverlay('2048', '你赢了，还可以继续冲。', '继续', () => {
+    if(!canMove()) showGameOver();
+  });
+}
+
+function canMove(){
+  for(let r = 0; r < N; r++){
+    for(let c = 0; c < N; c++){
+      const t = grid[r][c];
+      if(!t) return true;
+      if(c + 1 < N && grid[r][c + 1] && grid[r][c + 1].value === t.value) return true;
+      if(r + 1 < N && grid[r + 1][c] && grid[r + 1][c].value === t.value) return true;
+    }
+  }
+  return false;
+}
+
+function rebuild(values, points, keepHistory = false){
+  const savedHistory = keepHistory ? history.slice() : [];
+  grid = emptyGrid();
+  tilesBox.innerHTML = '';
+  nextId = 1;
+  for(let i = 0; i < 16; i++){
+    const v = values[i];
+    if(!v) continue;
+    const r = Math.floor(i / N);
+    const c = i % N;
+    const t = {id: nextId++, value: v, r, c};
+    grid[r][c] = t;
+    makeTile(t, false);
+  }
+  score = points || 0;
+  over = false;
+  won = values.some(v => v >= 2048);
+  lock = false;
+  history = savedHistory;
+  hideOverlay();
+  updateHUD();
+}
+
+function fresh(){
+  grid = emptyGrid();
+  tilesBox.innerHTML = '';
+  nextId = 1;
+  score = 0;
+  over = false;
+  won = false;
+  lock = false;
+  history = [];
+  hideOverlay();
+  addRandom();
+  addRandom();
+  updateHUD();
+  persist();
+}
+
+function move(dir){
+  if(lock || over || overlay.classList.contains('on')) return;
+  const [dr, dc] = DIRS[dir];
+  const rows = [0,1,2,3];
+  const cols = [0,1,2,3];
+  if(dr === 1) rows.reverse();
+  if(dc === 1) cols.reverse();
+
+  for(const row of grid)
+    for(const t of row)
+      if(t) t.merged = false;
+
+  const before = {board: flat(), score};
+  const moves = [];
+  const merges = [];
+  let gained = 0;
+  let moved = false;
+
+  for(const r of rows){
+    for(const c of cols){
+      const t = grid[r][c];
+      if(!t || t.merged) continue;
+
+      let nr = r, nc = c;
+      while(true){
+        const tr = nr + dr, tc = nc + dc;
+        if(!inside(tr, tc) || grid[tr][tc]) break;
+        nr = tr; nc = tc;
+      }
+      const tr = nr + dr, tc = nc + dc;
+      const target = inside(tr, tc) ? grid[tr][tc] : null;
+
+      if(target && target.value === t.value && !target.merged){
+        grid[r][c] = null;
+        target.value *= 2;
+        target.merged = true;
+        gained += target.value;
+        moves.push([t.id, tr, tc]);
+        merges.push([t.id, target.id]);
+        moved = true;
+      }else if(nr !== r || nc !== c){
+        grid[r][c] = null;
+        grid[nr][nc] = t;
+        t.r = nr; t.c = nc;
+        moves.push([t.id, nr, nc]);
+        moved = true;
+      }
+    }
+  }
+
+  if(!moved) return;
+
+  history.push(before);
+  if(history.length > 20) history.shift();
+  score += gained;
+  lock = true;
+  updateHUD();
+
+  for(const [id, r, c] of moves){
+    const el = document.getElementById('t' + id);
+    if(el) position(el, r, c);
+  }
+
+  setTimeout(() => {
+    for(const [fromId] of merges){
+      const el = document.getElementById('t' + fromId);
+      if(el) el.remove();
+    }
+
+    const live = new Map();
+    for(const row of grid)
+      for(const t of row)
+        if(t) live.set(t.id, t);
+
+    for(const [id, t] of live){
+      const el = document.getElementById('t' + id);
+      if(el) setVal(el, t.value);
+    }
+    for(const [, toId] of merges){
+      const el = document.getElementById('t' + toId);
+      if(el){
+        el.classList.add('pop');
+        setTimeout(() => el.classList.remove('pop'), 190);
+      }
+    }
+
+    addRandom();
+    lock = false;
+    updateHUD();
+
+    if(!won && [...live.values()].some(t => t.value >= 2048)){
+      showWin();
+    }else if(!canMove()){
+      showGameOver();
+    }
+
+    persist();
+  }, 145);
+}
+
+function undo(){
+  if(lock) return;
+  const snap = history.pop();
+  if(!snap) return;
+  rebuild(snap.board, snap.score, true);
+  persist();
+}
+
+function persist(){
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(flushSave, 300);
+}
+
+async function flushSave(){
+  if(saving){ dirty = true; return; }
+  saving = true;
+  try{
+    do{
+      dirty = false;
+      const body = {board: flat(), score};
+      const d = await api('api/save', {method:'POST', body: JSON.stringify(body)});
+      if(d.best > best){
+        best = d.best;
+        updateHUD();
+      }
+    }while(dirty);
+  }catch(e){
+    // 离线或扩展未运行时保持本地局；下次落盘再补。
+  }finally{
+    saving = false;
+  }
+}
+
+function onSwipe(dx, dy){
+  if(Math.max(Math.abs(dx), Math.abs(dy)) < 22) return;
+  if(Math.abs(dx) > Math.abs(dy)) move(dx > 0 ? 'right' : 'left');
+  else move(dy > 0 ? 'down' : 'up');
+}
+
+let start = null;
+board.addEventListener('pointerdown', e => {
+  if(e.target.closest('button')) return;
+  start = {x: e.clientX, y: e.clientY};
+  if(board.setPointerCapture) board.setPointerCapture(e.pointerId);
+});
+board.addEventListener('pointerup', e => {
+  if(!start) return;
+  const dx = e.clientX - start.x;
+  const dy = e.clientY - start.y;
+  start = null;
+  onSwipe(dx, dy);
+});
+board.addEventListener('pointercancel', () => { start = null; });
+
+document.addEventListener('keydown', e => {
+  const dir = {ArrowLeft:'left', ArrowRight:'right', ArrowUp:'up', ArrowDown:'down'}[e.key];
+  if(!dir) return;
+  e.preventDefault();
+  move(dir);
+});
+
+$('#newBtn').onclick = () => {
+  if(lock) return;
+  fresh();
+};
+$('#undoBtn').onclick = undo;
+
+window.addEventListener('pagehide', () => {
+  clearTimeout(saveTimer);
+  try{
+    const body = JSON.stringify({board: flat(), score});
+    navigator.sendBeacon('api/save', new Blob([body], {type:'application/json'}));
+  }catch(e){}
+});
+
+async function boot(){
+  try{
+    const d = await api('api/state');
+    best = Math.max(best, Number(d.best) || 0);
+    if(validBoard(d.board) && d.board.some(v => v > 0)){
+      rebuild(d.board, Number(d.score) || 0);
+      if(!canMove()){
+        over = true;
+        showOverlay('无路可走', '本局得分 ' + score, '再来一局', fresh);
+      }
+    }else{
+      fresh();
+    }
+  }catch(e){
+    fresh();
+  }
+  updateHUD();
+}
+
+boot();
+</script>
+</body>
+</html>

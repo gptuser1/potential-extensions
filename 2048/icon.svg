@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192" viewBox="0 0 192 192">
+  <defs>
+    <linearGradient id="warm" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#F9D976"/>
+      <stop offset=".55" stop-color="#F2B179"/>
+      <stop offset="1" stop-color="#F67C5F"/>
+    </linearGradient>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2A313A"/>
+      <stop offset="1" stop-color="#1B2129"/>
+    </linearGradient>
+  </defs>
+  <rect width="192" height="192" rx="44" fill="#0B0D10"/>
+  <rect x="18" y="18" width="156" height="156" rx="34" fill="url(#tile)"/>
+  <rect x="32" y="32" width="56" height="56" rx="13" fill="#F2B179" opacity=".12"/>
+  <rect x="104" y="32" width="56" height="56" rx="13" fill="#F2B179" opacity=".07"/>
+  <rect x="32" y="104" width="56" height="56" rx="13" fill="#F2B179" opacity=".07"/>
+  <rect x="104" y="104" width="56" height="56" rx="13" fill="#F2B179" opacity=".14"/>
+  <text x="96" y="117" text-anchor="middle"
+        font-family="ui-rounded, system-ui, -apple-system, sans-serif"
+        font-size="50" font-weight="800" letter-spacing="1"
+        fill="url(#warm)">2048</text>
+</svg>

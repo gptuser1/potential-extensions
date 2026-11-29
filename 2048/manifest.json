@@ -1,0 +1,15 @@
+{
+  "id": "2048",
+  "name": "2048",
+  "version": "1.0.0",
+  "entry": "main",
+  "permissions": [],
+  "web": "web/index.html",
+  "icon": "icon.svg",
+  "color": "#EDC22E",
+  "description": "滑动合并数字，冲到 2048；进度与最高分自动保存",
+  "desktop": {
+    "card": "/card",
+    "group": "游戏"
+  }
+}

@@ -33,35 +33,29 @@ AGENTS.md                  AI Agent 开发手顺
   "updated": "2026-11-29",
   "extensions": [
     {
-      "id": "remote-demo",
-      "name": "远端示例",
+      "id": "your-extension",
+      "name": "你的扩展",
       "version": "1.0.0",
       "description": "一句话说明",
       "color": "#7C5CFF",
       "permissions": [],
-      "path": "remote-demo",
+      "path": "your-extension",
       "files": ["manifest.json", "main.py", "web/index.html", "icon.svg"]
     }
   ]
 }
 ```
 
+上面只是字段示例，不是当前扩展清单。
+
 - `path` 是扩展目录，`files` 是相对该目录的文件列表。
 - App 只下载被选中扩展的 `files`，不会拉整个仓库。
 - `manifest.json` 必须出现在 `files` 里，且其中的 `id` 必须与清单一致。
 - 版本以 `manifest.json` 为准；清单里的 `version` 用于列表展示。
+- 当前有哪些扩展以根目录 `index.json` 为准，本 README 不再维护列表。
 
-## 当前扩展
+## 更新线路
 
-| id | 名称 | 说明 |
-|---|---|---|
-| `remote-demo` | 远端示例 | 验证远端获取、页面、图标、KV 与桌面卡片 |
-| `wordcards` | 单词卡 | 导入 CSV，按单元和顺序过单词卡 |
-| `counter` | 计数器 | 订阅 `demo.*` 累加事件，读取脉冲状态 |
-| `lab` | 能力实验室 | 逐项验证 kv / fs / db / http / notify / task / port |
-| `pulse` | 脉冲 | 向总线发 `demo.tick`，展示跨扩展事件与共享存储 |
-
-## 镜像
-
-App 会优先尝试 jsDelivr，再按 ghfast.top、ghproxy.cn、gh-proxy.com 等内置镜像回退；
-用户也可以自定义镜像前缀或含 `{url}` 的模板。仓库本身不需要做镜像适配。
+App 的「扩展仓库」面板可选择自动 / 直连 GitHub / jsDelivr / 内置镜像 / 自定义镜像。
+自动模式默认先直连 `raw.githubusercontent.com`，失败后再回退 jsDelivr 与内置镜像；
+jsDelivr 可能有缓存延迟。仓库本身不需要做镜像适配。

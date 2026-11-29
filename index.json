@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "Potential 扩展仓库",
-  "updated": "2026-11-29",
+  "updated": "2026-11-30",
   "extensions": [
     {
       "id": "remote-demo",
@@ -194,7 +194,7 @@
     {
       "id": "repl",
       "name": "Python REPL",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "description": "手机上的 Python 交互解释器：写代码立即看结果，变量跨输入保留，可现场探索 ctx 全部能力",
       "color": "#3DDC84",
       "permissions": [
@@ -204,7 +204,8 @@
         "port",
         "store",
         "bus",
-        "service"
+        "service",
+        "storage"
       ],
       "type": "app",
       "path": "repl",

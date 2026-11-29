@@ -36,6 +36,7 @@ def _help():
     return (
         "REPL 速查：\n"
         "  ctx.kv / ctx.db / ctx.fs   —— 无需权限，直接可用\n"
+        "  ctx.mount                  —— 用户授权的挂载卷，如 ctx.mount.get('photos')\n"
         "  ctx.http / notify / task / port / store / bus / service —— 已授权\n"
         "  dir(ctx) 列出全部能力；ctx.list_services() 看注册的服务\n"
         "  末行写表达式会回显值；print() 的输出单独显示\n"

@@ -1,7 +1,7 @@
 {
   "id": "repl",
   "name": "Python REPL",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "entry": "main",
   "permissions": [
     "net",
@@ -10,7 +10,8 @@
     "port",
     "store",
     "bus",
-    "service"
+    "service",
+    "storage"
   ],
   "web": "web/index.html",
   "color": "#3DDC84",

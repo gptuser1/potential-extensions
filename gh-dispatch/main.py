@@ -1,36 +1,38 @@
-"""GH 触发：保存 GitHub Token，触发仓库工作流并查看最近运行。
+"""GH 触发：GitHub Actions 工作流控制台。
 
 配置存扩展私有 kv：
   gh.token      PAT，敏感，接口只回 token_set 不回值
   gh.repo       owner/name
-  gh.workflow   工作流文件名（如 build.yml）或 workflow id
+  gh.workflow   工作流文件名（如 build.yml）
   gh.ref        分支/tag，默认 main
+  gh.presets    多套触发预设
 
-凭据规则与用户约定一致：
-  非敏感字段（repo/workflow/ref）直接显示值；
-  token 只显示「已设置」，保存时留空则维持旧值。
+所有 GitHub 调用都只发一个请求；单次 handler 控制在 5 秒看门狗以内。
 """
 
+import base64
 import json
 import re
 import time
+import uuid
+from urllib.parse import quote
 
 API = "https://api.github.com"
 UA = "potential-gh-dispatch"
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 WF_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
 REF_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
+PATH_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
 MAX_INPUTS = 16
-
-
-class ConfigError(Exception):
-    pass
+MAX_PRESETS = 20
+GH_TIMEOUT = 4
 
 
 def _headers(token, extra=None):
     h = {
         "User-Agent": UA,
         "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
         "Authorization": "Bearer %s" % token,
     }
     if extra:
@@ -38,33 +40,72 @@ def _headers(token, extra=None):
     return h
 
 
-def _gh(ctx, method, url, token, payload=None):
+def _gh(ctx, method, url, token, payload=None, timeout=GH_TIMEOUT):
     try:
         if payload is None:
-            r = ctx.http.request(method, url, headers=_headers(token))
+            r = ctx.http.request(method, url, headers=_headers(token), timeout=timeout)
         else:
             r = ctx.http.request(
                 method,
                 url,
                 headers=_headers(token, {"Content-Type": "application/json"}),
                 data=json.dumps(payload).encode("utf-8"),
+                timeout=timeout,
             )
     except TimeoutError:
-        return None, "请求超时"
+        return None, "GitHub API 请求超时"
     except (ConnectionError, OSError) as exc:
         return None, "%s: %s" % (type(exc).__name__, exc)
 
     if r.status == 204:
         return None, None
-    body = {}
+    body = None
     try:
         body = r.json()
     except (ValueError, OSError):
         pass
     if r.status >= 400:
-        msg = body.get("message") or ("GitHub API %d" % r.status)
+        msg = ""
+        if isinstance(body, dict):
+            msg = body.get("message") or ""
+        if not msg:
+            msg = "GitHub API %d" % r.status
+        if r.status == 403 and "rate limit" in msg.lower():
+            msg += "（GitHub API 限流，稍后再试）"
         return body, msg
     return body, None
+
+
+def _gh_text(ctx, url, token, timeout=GH_TIMEOUT):
+    """日志接口会 302 到预签名地址；优先让 requests 跟随，失败再手动跟一次。"""
+    try:
+        r = ctx.http.request("GET", url, headers=_headers(token), timeout=timeout)
+    except TimeoutError:
+        return None, "日志请求超时"
+    except (ConnectionError, OSError) as exc:
+        return None, "%s: %s" % (type(exc).__name__, exc)
+
+    if r.status in (301, 302, 303, 307, 308):
+        loc = r.headers.get("Location") or r.headers.get("location")
+        if not loc:
+            return None, "GitHub 没有返回日志下载地址"
+        try:
+            r = ctx.http.get(loc, timeout=timeout)
+        except TimeoutError:
+            return None, "日志下载超时"
+        except (ConnectionError, OSError) as exc:
+            return None, "%s: %s" % (type(exc).__name__, exc)
+
+    if not r.ok:
+        msg = "GitHub API %d" % r.status
+        try:
+            body = r.json()
+            if isinstance(body, dict) and body.get("message"):
+                msg = body["message"]
+        except (ValueError, OSError):
+            pass
+        return None, msg
+    return r.text, None
 
 
 def _load(ctx):
@@ -76,8 +117,198 @@ def _load(ctx):
     }
 
 
+def _presets(ctx):
+    raw = ctx.kv.get("gh.presets", [])
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        if not item.get("id") or not item.get("repo") or not item.get("workflow"):
+            continue
+        out.append(
+            {
+                "id": str(item["id"]),
+                "name": str(item.get("name") or item["workflow"]),
+                "repo": str(item["repo"]),
+                "workflow": str(item["workflow"]),
+                "ref": str(item.get("ref") or "main"),
+                "inputs": item.get("inputs") if isinstance(item.get("inputs"), dict) else {},
+            }
+        )
+    return out[-MAX_PRESETS:]
+
+
+def _save_presets(ctx, items):
+    ctx.kv.set("gh.presets", items[-MAX_PRESETS:])
+
+
 def _error(status, message):
     return status, {"ok": False, "error": message}
+
+
+def _token_or_error(ctx):
+    token = _load(ctx)["token"]
+    if not token:
+        return None, _error(400, "Token 还没设置，请先在 Token 设置里保存 PAT")
+    return token, None
+
+
+def _repo_or_error(repo, cfg):
+    value = (repo or cfg["repo"] or "").strip()
+    if not value:
+        return None, _error(400, "仓库还没设置")
+    if not REPO_RE.match(value):
+        return None, _error(400, "仓库要写成 owner/name")
+    return value, None
+
+
+def _clean_inputs(value):
+    if value is None:
+        return {}, None
+    if isinstance(value, str):
+        value = value.strip()
+        if not value:
+            return {}, None
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return None, "inputs 不是合法 JSON"
+    if not isinstance(value, dict):
+        return None, "inputs 必须是 JSON 对象"
+    if len(value) > MAX_INPUTS:
+        return None, "inputs 最多 %d 个" % MAX_INPUTS
+    out = {}
+    for key, item in value.items():
+        if not isinstance(key, str) or not key.strip():
+            return None, "inputs 的键必须是非空字符串"
+        if isinstance(item, (dict, list)):
+            return None, "inputs.%s 必须是字符串、数字或布尔值" % key
+        out[key] = item
+    return out, None
+
+
+# ─── workflow_dispatch inputs 解析 ───
+
+def parse_workflow_inputs(text):
+    """从 workflow YAML 里解析 workflow_dispatch.inputs。
+
+    不引入 YAML 依赖，只处理 GitHub Actions 常用的缩进写法和 choice 列表。
+    """
+    lines = text.splitlines()
+
+    def indent_of(line):
+        return len(line) - len(line.lstrip(" "))
+
+    wd_index = -1
+    wd_indent = 0
+    for i, line in enumerate(lines):
+        if re.match(r"^\s*workflow_dispatch\s*:\s*(?:#.*)?$", line):
+            wd_index = i
+            wd_indent = indent_of(line)
+            break
+    if wd_index < 0:
+        return []
+
+    inputs_index = -1
+    inputs_indent = 0
+    for i in range(wd_index + 1, len(lines)):
+        line = lines[i]
+        if not line.strip():
+            continue
+        indent = indent_of(line)
+        if indent <= wd_indent:
+            break
+        if re.match(r"^\s*inputs\s*:\s*(?:#.*)?$", line):
+            inputs_index = i
+            inputs_indent = indent
+            break
+    if inputs_index < 0:
+        return []
+
+    start = -1
+    base_indent = 0
+    for i in range(inputs_index + 1, len(lines)):
+        line = lines[i]
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        start = i
+        base_indent = indent_of(line)
+        break
+    if start < 0 or base_indent <= inputs_indent:
+        return []
+
+    items = []
+    current = None
+    in_options = False
+
+    def flush():
+        if current is not None:
+            items.append(current)
+
+    for i in range(start, len(lines)):
+        line = lines[i]
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        indent = indent_of(line)
+        if indent < base_indent:
+            break
+        if indent == base_indent:
+            match = re.match(r"^\s*([A-Za-z0-9_.-]+)\s*:\s*(.*)$", line)
+            if not match:
+                continue
+            flush()
+            current = {
+                "name": match.group(1),
+                "description": "",
+                "required": False,
+                "default": "",
+                "type": "string",
+            }
+            in_options = False
+            continue
+        if current is None:
+            continue
+
+        prop = re.match(
+            r"^\s*(description|required|default|type|options)\s*:\s*(.*)$", line
+        )
+        if prop:
+            key = prop.group(1)
+            value = prop.group(2).strip()
+            value = re.sub(r"\s+#.*$", "", value).strip()
+            value = value.strip("'\"")
+            if key == "required":
+                current["required"] = value.lower() == "true"
+            elif key == "type":
+                current["type"] = value or "string"
+                in_options = current["type"] == "choice"
+            elif key == "default":
+                current["default"] = value
+            elif key == "description":
+                current["description"] = value
+            elif key == "options":
+                in_options = True
+                opts = []
+                if value.startswith("[") and value.endswith("]"):
+                    for part in value[1:-1].split(","):
+                        part = part.strip().strip("'\"")
+                        if part:
+                            opts.append(part)
+                if opts:
+                    current["options"] = opts
+            continue
+
+        if in_options:
+            opt = re.match(r"^\s*-\s*(.*)$", line)
+            if opt:
+                value = opt.group(1).strip().strip("'\"")
+                if value:
+                    current.setdefault("options", []).append(value)
+
+    flush()
+    return items
 
 
 def setup(ctx):
@@ -90,9 +321,10 @@ def setup(ctx):
             "workflow": cfg["workflow"],
             "ref": cfg["ref"],
             "last": ctx.kv.get("gh.last"),
+            "presets": _presets(ctx),
         }
 
-    def config(repo, workflow, ref="main", token=""):
+    def config(repo="", workflow="", ref="main", token=""):
         """token 为空且已设置时维持旧值；非敏感字段直接覆盖。"""
         cfg = _load(ctx)
 
@@ -105,7 +337,7 @@ def setup(ctx):
             return _error(400, "Token 还没设置，首次必须填写")
         if not REPO_RE.match(repo):
             return _error(400, "仓库要写成 owner/name")
-        if not WF_RE.match(workflow):
+        if workflow and not WF_RE.match(workflow):
             return _error(400, "工作流要写成文件名（如 build.yml）或 workflow id")
         if not REF_RE.match(ref):
             return _error(400, "ref 含非法字符")
@@ -117,84 +349,195 @@ def setup(ctx):
             ctx.kv.set("gh.token", token)
         return {"ok": True, "message": "配置已保存"}
 
-    def workflows():
-        cfg = _load(ctx)
-        if not cfg["token"]:
-            return _error(400, "Token 还没设置")
-        if not cfg["repo"]:
-            return _error(400, "仓库还没设置")
+    def workflows(repo=""):
+        token, err = _token_or_error(ctx)
+        if err:
+            return err
+        repo, err = _repo_or_error(repo, _load(ctx))
+        if err:
+            return err
         body, err = _gh(
             ctx,
             "GET",
-            "%s/repos/%s/actions/workflows?per_page=100" % (API, cfg["repo"]),
-            cfg["token"],
+            "%s/repos/%s/actions/workflows?per_page=100" % (API, repo),
+            token,
         )
-        if err and not body:
-            return _error(502, err)
         if err:
-            return _error(401 if "Bad credentials" in err else 400, err)
+            return _error(502 if body is None else 400, err)
         out = []
-        for item in body.get("workflows") or []:
+        for item in (body or {}).get("workflows") or []:
+            path = item.get("path") or ""
             out.append(
                 {
                     "id": item.get("id"),
                     "name": item.get("name"),
-                    "path": item.get("path"),
+                    "path": path,
                     "state": item.get("state"),
+                    "filename": path.rsplit("/", 1)[-1] if path else "",
                 }
             )
-        return {"ok": True, "workflows": out}
+        return {"ok": True, "repo": repo, "workflows": out}
 
-    def dispatch(workflow="", ref="", inputs=None):
+    def branches(repo=""):
+        token, err = _token_or_error(ctx)
+        if err:
+            return err
+        repo, err = _repo_or_error(repo, _load(ctx))
+        if err:
+            return err
+        body, err = _gh(
+            ctx,
+            "GET",
+            "%s/repos/%s/branches?per_page=100" % (API, repo),
+            token,
+        )
+        if err:
+            return _error(502 if body is None else 400, err)
+        out = []
+        for item in (body if isinstance(body, list) else []):
+            out.append({"name": item.get("name"), "protected": bool(item.get("protected"))})
+        return {"ok": True, "repo": repo, "branches": out}
+
+    def repo_meta(repo=""):
+        token, err = _token_or_error(ctx)
+        if err:
+            return err
+        repo, err = _repo_or_error(repo, _load(ctx))
+        if err:
+            return err
+        body, err = _gh(ctx, "GET", "%s/repos/%s" % (API, repo), token)
+        if err:
+            return _error(502 if body is None else 400, err)
+        return {
+            "ok": True,
+            "repo": repo,
+            "full_name": (body or {}).get("full_name") or repo,
+            "default_branch": (body or {}).get("default_branch") or "main",
+            "private": bool((body or {}).get("private")),
+        }
+
+    def commit(repo="", branch=""):
+        token, err = _token_or_error(ctx)
+        if err:
+            return err
         cfg = _load(ctx)
-        if not cfg["token"]:
-            return _error(400, "Token 还没设置")
-        workflow = (workflow or "").strip() or cfg["workflow"]
-        ref = (ref or "").strip() or cfg["ref"]
-        if not cfg["repo"]:
-            return _error(400, "仓库还没设置")
-        if not WF_RE.match(workflow) or not REF_RE.match(ref):
-            return _error(400, "workflow 或 ref 不合法")
+        repo, err = _repo_or_error(repo, cfg)
+        if err:
+            return err
+        branch = (branch or cfg["ref"] or "main").strip()
+        if not REF_RE.match(branch):
+            return _error(400, "分支名不合法")
+        body, err = _gh(
+            ctx,
+            "GET",
+            "%s/repos/%s/commits?sha=%s&per_page=1"
+            % (API, repo, quote(branch, safe="")),
+            token,
+        )
+        if err:
+            return _error(502 if body is None else 400, err)
+        if not isinstance(body, list) or not body:
+            return {"ok": True, "commit": None}
+        item = body[0]
+        commit_info = item.get("commit") or {}
+        return {
+            "ok": True,
+            "commit": {
+                "sha": item.get("sha") or "",
+                "message": (commit_info.get("message") or "").split("\n")[0],
+                "author": (commit_info.get("author") or {}).get("name") or "",
+                "date": (commit_info.get("author") or {}).get("date") or "",
+                "url": item.get("html_url") or "",
+            },
+        }
+
+    def workflow_inputs(repo="", path=""):
+        token, err = _token_or_error(ctx)
+        if err:
+            return err
+        repo, err = _repo_or_error(repo, _load(ctx))
+        if err:
+            return err
+        path = (path or "").strip()
+        if not path or not PATH_RE.match(path) or ".." in path.split("/"):
+            return _error(400, "工作流路径不合法")
+        body, err = _gh(
+            ctx,
+            "GET",
+            "%s/repos/%s/contents/%s" % (API, repo, quote(path, safe="/")),
+            token,
+        )
+        if err:
+            return _error(502 if body is None else 400, err)
+        content = (body or {}).get("content") or ""
+        if not content:
+            return _error(400, "工作流文件为空或过大，无法读取")
+        try:
+            text = base64.b64decode(content.replace("\n", "")).decode("utf-8")
+        except (ValueError, OSError):
+            return _error(400, "工作流文件不是 UTF-8 文本")
+        return {"ok": True, "inputs": parse_workflow_inputs(text)}
+
+    def dispatch(repo="", workflow="", ref="", inputs=None):
+        token, err = _token_or_error(ctx)
+        if err:
+            return err
+        cfg = _load(ctx)
+        repo, err = _repo_or_error(repo, cfg)
+        if err:
+            return err
+        workflow = (workflow or cfg["workflow"] or "").strip()
+        ref = (ref or cfg["ref"] or "main").strip()
+        if not workflow:
+            return _error(400, "先选择工作流")
+        if not WF_RE.match(workflow):
+            return _error(400, "workflow 不合法")
+        if not REF_RE.match(ref):
+            return _error(400, "ref 不合法")
+
+        cleaned, err = _clean_inputs(inputs)
+        if err:
+            return _error(400, err)
 
         payload = {"ref": ref}
-        if inputs:
-            if isinstance(inputs, str):
-                try:
-                    inputs = json.loads(inputs)
-                except ValueError:
-                    return _error(400, "inputs 不是合法 JSON")
-            if not isinstance(inputs, dict):
-                return _error(400, "inputs 必须是 JSON 对象")
-            if len(inputs) > MAX_INPUTS:
-                return _error(400, "inputs 最多 %d 个" % MAX_INPUTS)
-            payload["inputs"] = inputs
+        if cleaned:
+            payload["inputs"] = cleaned
 
         _, err = _gh(
             ctx,
             "POST",
             "%s/repos/%s/actions/workflows/%s/dispatches"
-            % (API, cfg["repo"], workflow),
-            cfg["token"],
+            % (API, repo, quote(workflow, safe="")),
+            token,
             payload,
         )
         if err:
-            return _error(401 if "Bad credentials" in err else 400, err)
+            return _error(400, err)
 
         record = {
+            "repo": repo,
             "workflow": workflow,
             "ref": ref,
             "at": time.strftime("%m-%d %H:%M:%S"),
         }
         ctx.kv.set("gh.last", record)
-        return {"ok": True, "message": "已触发 %s @ %s" % (workflow, ref), **record}
+        return {
+            "ok": True,
+            "message": "已触发 %s @ %s" % (workflow, ref),
+            **record,
+        }
 
-    def runs(count=5):
+    def runs(repo="", workflow="", count=5):
+        token, err = _token_or_error(ctx)
+        if err:
+            return err
         cfg = _load(ctx)
-        if not cfg["token"]:
-            return _error(400, "Token 还没设置")
-        if not cfg["repo"]:
-            return _error(400, "仓库还没设置")
-        workflow = cfg["workflow"]
+        repo, err = _repo_or_error(repo, cfg)
+        if err:
+            return err
+        workflow = (workflow or cfg["workflow"] or "").strip()
+        if not workflow:
+            return _error(400, "先选择工作流")
         if not WF_RE.match(workflow):
             return _error(400, "工作流不合法")
         try:
@@ -206,35 +549,165 @@ def setup(ctx):
             ctx,
             "GET",
             "%s/repos/%s/actions/workflows/%s/runs?per_page=%d"
-            % (API, cfg["repo"], workflow, count),
-            cfg["token"],
+            % (API, repo, quote(workflow, safe=""), count),
+            token,
         )
-        if err and not body:
-            return _error(502, err)
         if err:
-            return _error(400, err)
+            return _error(502 if body is None else 400, err)
         out = []
-        for item in (body.get("workflow_runs") or [])[:count]:
+        for item in (body or {}).get("workflow_runs") or []:
             out.append(
                 {
+                    "id": item.get("id"),
+                    "name": item.get("name"),
                     "status": item.get("status"),
                     "conclusion": item.get("conclusion"),
                     "branch": item.get("head_branch"),
                     "at": (item.get("created_at") or "")[:19].replace("T", " "),
                     "url": item.get("html_url"),
+                    "attempt": item.get("run_attempt"),
+                    "event": item.get("event"),
                 }
             )
-        return {"ok": True, "runs": out}
+        return {"ok": True, "repo": repo, "workflow": workflow, "runs": out}
+
+    def run_jobs(repo="", run_id=""):
+        token, err = _token_or_error(ctx)
+        if err:
+            return err
+        repo, err = _repo_or_error(repo, _load(ctx))
+        if err:
+            return err
+        run_id = str(run_id or "").strip()
+        if not run_id.isdigit():
+            return _error(400, "run_id 不合法")
+        body, err = _gh(
+            ctx,
+            "GET",
+            "%s/repos/%s/actions/runs/%s/jobs?per_page=100"
+            % (API, repo, run_id),
+            token,
+        )
+        if err:
+            return _error(502 if body is None else 400, err)
+        jobs = []
+        for item in (body or {}).get("jobs") or []:
+            jobs.append(
+                {
+                    "id": item.get("id"),
+                    "name": item.get("name"),
+                    "status": item.get("status"),
+                    "conclusion": item.get("conclusion"),
+                    "started_at": item.get("started_at"),
+                    "completed_at": item.get("completed_at"),
+                    "steps": [
+                        {
+                            "name": step.get("name"),
+                            "status": step.get("status"),
+                            "conclusion": step.get("conclusion"),
+                            "number": step.get("number"),
+                        }
+                        for step in (item.get("steps") or [])
+                    ],
+                }
+            )
+        return {"ok": True, "jobs": jobs}
+
+    def run_logs(repo="", job_id=""):
+        token, err = _token_or_error(ctx)
+        if err:
+            return err
+        repo, err = _repo_or_error(repo, _load(ctx))
+        if err:
+            return err
+        job_id = str(job_id or "").strip()
+        if not job_id.isdigit():
+            return _error(400, "job_id 不合法")
+        text, err = _gh_text(
+            ctx,
+            "%s/repos/%s/actions/jobs/%s/logs" % (API, repo, job_id),
+            token,
+        )
+        if err:
+            return _error(502, err)
+        return {"ok": True, "log": text or ""}
+
+    def presets():
+        return {"ok": True, "presets": _presets(ctx)}
+
+    def save_preset(repo="", workflow="", ref="", inputs=None, name=""):
+        cfg = _load(ctx)
+        repo, err = _repo_or_error(repo, cfg)
+        if err:
+            return err
+        workflow = (workflow or "").strip()
+        ref = (ref or cfg["ref"] or "main").strip()
+        if not workflow or not WF_RE.match(workflow):
+            return _error(400, "先选择工作流")
+        if not REF_RE.match(ref):
+            return _error(400, "ref 不合法")
+        cleaned, err = _clean_inputs(inputs)
+        if err:
+            return _error(400, err)
+        name = (name or "").strip() or ("%s · %s" % (repo, workflow))
+
+        items = _presets(ctx)
+        current = None
+        for item in items:
+            if (
+                item["repo"] == repo
+                and item["workflow"] == workflow
+                and item["ref"] == ref
+            ):
+                current = item
+                break
+        if current is None:
+            current = {"id": uuid.uuid4().hex[:10]}
+            items.append(current)
+        current.update(
+            {
+                "name": name,
+                "repo": repo,
+                "workflow": workflow,
+                "ref": ref,
+                "inputs": cleaned,
+            }
+        )
+        _save_presets(ctx, items)
+        return {"ok": True, "message": "预设已保存", "presets": _presets(ctx)}
+
+    def delete_preset(id=""):
+        id = str(id or "").strip()
+        if not id:
+            return _error(400, "缺少预设 id")
+        items = _presets(ctx)
+        kept = [item for item in items if item["id"] != id]
+        if len(kept) == len(items):
+            return _error(404, "预设不存在")
+        _save_presets(ctx, kept)
+        return {"ok": True, "message": "预设已删除", "presets": kept}
 
     def card():
         last = ctx.kv.get("gh.last")
         if last:
-            return {"value": last["workflow"], "hint": "上次触发 %s" % last["at"]}
+            return {
+                "value": last.get("workflow") or "—",
+                "hint": "上次触发 %s" % (last.get("at") or ""),
+            }
         return {"value": "—", "hint": "还没触发过"}
 
     ctx.route.get("/state", state)
     ctx.route.post("/config", config)
     ctx.route.get("/workflows", workflows)
+    ctx.route.get("/branches", branches)
+    ctx.route.get("/repo-meta", repo_meta)
+    ctx.route.get("/commit", commit)
+    ctx.route.get("/workflow-inputs", workflow_inputs)
     ctx.route.post("/dispatch", dispatch)
     ctx.route.get("/runs", runs)
+    ctx.route.get("/run-jobs", run_jobs)
+    ctx.route.get("/run-logs", run_logs)
+    ctx.route.get("/presets", presets)
+    ctx.route.post("/presets", save_preset)
+    ctx.route.delete("/presets/{id}", delete_preset)
     ctx.route.get("/card", card)

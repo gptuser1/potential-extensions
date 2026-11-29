@@ -1,14 +1,14 @@
 {
   "id": "gh-dispatch",
   "name": "GH 触发",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "entry": "main",
   "permissions": [
     "net"
   ],
   "web": "web/index.html",
   "color": "#238636",
-  "description": "保存 GitHub Token，触发仓库工作流并查看最近运行状态",
+  "description": "选择仓库与工作流，填写参数并跟踪 GitHub Actions 运行",
   "desktop": {
     "group": "工具"
   }

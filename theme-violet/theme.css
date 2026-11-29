@@ -1,0 +1,30 @@
+/* 紫罗兰主题包。
+   只覆盖变量即可换肤；需要更细的控制时再写选择器（见 docs/THEMES.md）。
+   这些规则注入在基础样式之后，因此同名选择器天然覆盖内置值。 */
+
+:root{
+  --bg:#0B0714;
+  --panel:#1A1230;
+  --panel2:#2A1B45;
+  --line:#3A2A5C;
+  --text:#EFE9FF;
+  --dim:#9C8BB8;
+  --accent:#B388FF;
+  --ok:#4ADE80;
+  --warn:#FBBF24;
+  --err:#FF7BA8;
+  --glass:rgba(35,22,60,.62);
+  --glass-bd:rgba(179,136,255,.18);
+  --glow1:rgba(147,80,255,.24);
+  --glow2:rgba(236,72,180,.16);
+  --pane-radius:24px;
+  --pane-blur:20px;
+  --pane-sat:165%;
+  --pane-pad:16px 14px 18px;
+  --pane-gap:18px;
+}
+
+/* 图标底块带一点紫色内高光，分组标题拉开字距，卡片偏紫 */
+.ti{ box-shadow:0 2px 0 rgba(255,255,255,.07) inset, 0 6px 18px rgba(0,0,0,.34); }
+.gh{ letter-spacing:1px; text-transform:none; }
+.card{ background:rgba(35,22,60,.74); }

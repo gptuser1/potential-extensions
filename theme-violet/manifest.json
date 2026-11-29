@@ -1,0 +1,11 @@
+{
+  "id": "theme-violet",
+  "name": "紫罗兰",
+  "version": "1.0.0",
+  "entry": "main",
+  "type": "theme",
+  "theme": "theme.css",
+  "color": "#B388FF",
+  "description": "紫罗兰主题：深紫底色、品红光晕、圆润毛玻璃面板",
+  "permissions": []
+}

@@ -158,6 +158,21 @@
         "main.py",
         "theme.css"
       ]
+    },
+    {
+      "id": "theme-violet",
+      "name": "紫罗兰主题",
+      "version": "1.0.0",
+      "description": "紫罗兰主题包：深紫底色、品红光晕、圆润毛玻璃，纯样式不影响桌面逻辑",
+      "color": "#B388FF",
+      "type": "theme",
+      "permissions": [],
+      "path": "theme-violet",
+      "files": [
+        "manifest.json",
+        "main.py",
+        "theme.css"
+      ]
     }
   ]
 }

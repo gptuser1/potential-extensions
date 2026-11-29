@@ -78,6 +78,20 @@
       ]
     },
     {
+      "id": "gh-dispatch",
+      "name": "GH 触发",
+      "version": "1.0.0",
+      "description": "保存 GitHub Token，触发仓库工作流并查看最近运行状态",
+      "color": "#238636",
+      "permissions": ["net"],
+      "path": "gh-dispatch",
+      "files": [
+        "manifest.json",
+        "main.py",
+        "web/index.html"
+      ]
+    },
+    {
       "id": "pulse",
       "name": "脉冲",
       "version": "1.0.0",

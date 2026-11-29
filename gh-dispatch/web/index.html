@@ -436,14 +436,20 @@ function runsUrl(count){
 }
 
 async function refreshRuns(){
-  if(!S.repo || !S.workflow) return;
+  const btn = $('refresh-runs');
+  if(!S.repo || !S.workflow){ flash('先加载仓库并选择工作流', 'warn'); return; }
+  busy(btn, true, '刷新中…');
   try{
     const d = await api(runsUrl(5));
     S.runs = d.runs || [];
     renderRuns();
+    flash('最近运行已更新', 'ok');
   }catch(e){
     $('runs-panel').hidden = false;
     $('runs').innerHTML = '<li class="empty">' + esc(e.message) + '</li>';
+    flash('刷新失败：' + e.message, 'err');
+  }finally{
+    busy(btn, false, '刷新');
   }
 }
 
@@ -615,12 +621,13 @@ async function fire(){
     });
     flash(d.message || '已触发', 'ok');
     stopTracking();
-    S.tracking = true;
-    S.pollCount = 0;
+    // 自动轮询已关闭：触发后不再自动刷新，改由用户手动点「刷新」
+    // S.tracking = true;
+    // S.pollCount = 0;
     S.currentRun = null;
     $('runs-panel').hidden = false;
-    $('run-card').innerHTML = '<div class="empty">⏳ 等待 GitHub 创建运行记录…</div>';
-    S.pollTimer = setTimeout(pollTracked, 2000);
+    $('run-card').innerHTML = '<div class="empty">已触发，请稍后点「刷新」查看运行状态。</div>';
+    // S.pollTimer = setTimeout(pollTracked, 2000);
   }catch(e){
     flash(e.message, 'err');
   }finally{

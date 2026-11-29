@@ -59,5 +59,5 @@ AGENTS.md                  AI Agent 开发手顺
 
 ## 镜像
 
-App 会按内置镜像顺序尝试 `raw.githubusercontent.com`，例如 ghfast.top、ghproxy.cn、
-gh-proxy.com、jsDelivr；用户也可以自定义镜像前缀或含 `{url}` 的模板。仓库本身不需要做镜像适配。
+App 会优先尝试 jsDelivr，再按 ghfast.top、ghproxy.cn、gh-proxy.com 等内置镜像回退；
+用户也可以自定义镜像前缀或含 `{url}` 的模板。仓库本身不需要做镜像适配。

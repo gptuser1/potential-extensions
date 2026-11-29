@@ -173,6 +173,23 @@
         "main.py",
         "theme.css"
       ]
+    },
+    {
+      "id": "postman",
+      "name": "轻量 Postman",
+      "version": "1.0.0",
+      "description": "手机上的轻量 HTTP 调试工具：自定义方法/头/请求体，查看状态码与响应",
+      "color": "#4C8DFF",
+      "permissions": [
+        "net"
+      ],
+      "type": "app",
+      "path": "postman",
+      "files": [
+        "manifest.json",
+        "main.py",
+        "web/index.html"
+      ]
     }
   ]
 }

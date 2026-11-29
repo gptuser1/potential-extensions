@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<base href="/ext/postman/">
+<title>轻量 Postman</title>
+<style>
+:root{
+  --bg:#0B0D10;--panel:#141920;--panel2:#1B2129;--line:#252C35;--text:#E8ECF2;
+  --dim:#7F8B99;--accent:#4C8DFF;--ok:#3DDC84;--err:#FF5C5C;--warn:#F5A524;--r:11px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--text)}
+body{font:14px/1.55 -apple-system,"Noto Sans SC","PingFang SC",system-ui,sans-serif;
+  padding:0 0 calc(28px + env(safe-area-inset-bottom));overscroll-behavior-y:contain;
+  -webkit-user-select:none;user-select:none}
+button,input,textarea,select{font-family:inherit;-webkit-user-select:text;user-select:text}
+button{cursor:pointer}
+
+.topbar{position:sticky;top:0;z-index:20;background:rgba(11,13,16,.94);
+  -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);
+  border-bottom:1px solid var(--line);
+  padding:calc(12px + env(safe-area-inset-top)) 14px 12px}
+.brand{font-size:16px;font-weight:700;display:flex;align-items:center;gap:8px}
+.brand em{font-style:normal;color:var(--accent)}
+.brand small{font-weight:400;font-size:11px;color:var(--dim);margin-left:auto}
+
+#flash{position:fixed;left:14px;right:14px;top:calc(62px + env(safe-area-inset-top));
+  z-index:30;padding:10px 13px;border-radius:var(--r);font-size:13px;
+  border:1px solid var(--line);background:#182029;opacity:0;pointer-events:none;
+  transition:opacity .2s}
+#flash.on{opacity:1}
+#flash.ok{color:var(--ok);border-color:rgba(61,220,132,.4)}
+#flash.err{color:var(--err);border-color:rgba(255,92,92,.4)}
+
+.wrap{padding:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;
+  padding:14px;margin-bottom:14px}
+.card>h2{font-size:12px;color:var(--dim);letter-spacing:.5px;margin:0 0 12px;
+  font-weight:600;text-transform:uppercase}
+
+.reqline{display:flex;gap:8px}
+select,input[type=text],textarea{
+  background:#0E1216;border:1px solid var(--line);color:var(--text);
+  border-radius:9px;padding:9px 11px;font-size:13.5px;outline:none;width:100%}
+select:focus,input:focus,textarea:focus{border-color:var(--accent)}
+#pmMethod{width:104px;flex:none;-webkit-appearance:none;appearance:none;
+  background-image:linear-gradient(45deg,transparent 50%,var(--dim) 50%),
+    linear-gradient(135deg,var(--dim) 50%,transparent 50%);
+  background-position:calc(100% - 15px) 50%,calc(100% - 10px) 50%;
+  background-size:5px 5px,5px 5px;background-repeat:no-repeat;padding-right:26px}
+#pmUrl{flex:1;min-width:0}
+.btn{border:1px solid var(--line);border-radius:9px;padding:9px 14px;
+  background:var(--panel2);color:var(--text);font-size:13.5px;font-weight:550;
+  white-space:nowrap;transition:filter .15s,transform .1s}
+.btn:active{transform:scale(.97)}
+.btn.primary{background:var(--accent);border-color:transparent;color:#fff;font-weight:650}
+.btn.primary:disabled{opacity:.55;cursor:default}
+.btn.sm{padding:6px 11px;font-size:12.5px}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--dim);padding:6px 8px}
+
+.header-row{display:flex;gap:7px;margin-bottom:7px;align-items:center}
+.header-row input{flex:1;min-width:0;padding:8px 10px;font-size:13px}
+.header-row .del{flex:none;width:30px;height:30px;padding:0;display:grid;place-items:center;
+  background:transparent;border-color:transparent;color:var(--dim);font-size:16px}
+.header-row .del:active{color:var(--err)}
+.addrow{margin-top:2px}
+
+#pmBody{min-height:120px;resize:vertical;line-height:1.5;
+  font:13px/1.5 ui-monospace,Menlo,Consolas,monospace}
+.bodyhint{font-size:11.5px;color:var(--dim);margin-top:6px}
+
+.sendrow{display:flex;gap:8px;margin-top:12px}
+.sendrow .btn.primary{flex:1}
+
+.resp-head{display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap}
+.status{font:700 17px/1 ui-monospace,Menlo,monospace}
+.status.ok{color:var(--ok)}
+.status.bad{color:var(--err)}
+.ms{font-size:12px;color:var(--dim)}
+.copy{margin-left:auto}
+
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:10px}
+.tab{padding:7px 12px;font-size:12.5px;color:var(--dim);background:transparent;
+  border:0;border-bottom:2px solid transparent;margin-bottom:-1px}
+.tab.on{color:var(--accent);border-bottom-color:var(--accent);font-weight:600}
+.view{display:none}
+.view.on{display:block}
+.code{background:#0E1216;border:1px solid var(--line);border-radius:9px;
+  padding:11px 12px;white-space:pre-wrap;word-break:break-all;
+  font:12.5px/1.6 ui-monospace,Menlo,Consolas,monospace;
+  max-height:46vh;overflow:auto;-webkit-user-select:text;user-select:text}
+.empty{color:var(--dim);font-size:12.5px;padding:10px 0}
+
+.foot{font-size:11px;color:#5d6875;text-align:center;padding:4px 0}
+</style>
+</head>
+<body>
+<div class="topbar">
+  <div class="brand">🚀 <span>轻量 <em>Postman</em></span><small>HTTP 调试</small></div>
+</div>
+<div id="flash"></div>
+
+<div class="wrap">
+  <div class="card">
+    <h2>请求</h2>
+    <div class="reqline">
+      <select id="pmMethod">
+        <option>GET</option><option>POST</option><option>PUT</option>
+        <option>PATCH</option><option>DELETE</option><option>HEAD</option><option>OPTIONS</option>
+      </select>
+      <input type="text" id="pmUrl" list="pmHistory" placeholder="https://example.com/api"
+        autocomplete="off" spellcheck="false" autocapitalize="off">
+      <datalist id="pmHistory"></datalist>
+    </div>
+    <div class="sendrow">
+      <button class="btn primary" id="pmSend">发送</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>请求头</h2>
+    <div id="pmHeaders"></div>
+    <button class="btn sm addrow" id="pmAddHeader" type="button">+ 增加一行</button>
+  </div>
+
+  <div class="card" id="bodyCard">
+    <h2>请求体</h2>
+    <textarea id="pmBody" rows="6" placeholder='{"key": "value"}'
+      autocorrect="off" spellcheck="false" autocapitalize="off"></textarea>
+    <div class="bodyhint" id="bodyHint">仅 POST / PUT / PATCH 会发送请求体</div>
+  </div>
+
+  <div class="card" id="respCard" style="display:none">
+    <h2>响应</h2>
+    <div class="resp-head">
+      <span class="status" id="pmStatus">—</span>
+      <span class="ms" id="pmMs"></span>
+      <button class="btn sm ghost copy" id="pmCopy">复制</button>
+    </div>
+    <div class="tabs">
+      <button class="tab on" data-v="body">响应体</button>
+      <button class="tab" data-v="headers">响应头</button>
+      <button class="tab" data-v="raw">原始</button>
+    </div>
+    <div class="view on" id="viewBody"></div>
+    <div class="view" id="viewHeaders"></div>
+    <div class="view" id="viewRaw"></div>
+  </div>
+
+  <div class="foot">请求由内核代发以绕过 CORS · 单次上限 5 秒 · 响应最多 5MB</div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g,
+  c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+let LAST = { body:'', headers:'', raw:'' };
+
+function flash(msg, kind){
+  const el = $('flash');
+  el.textContent = msg;
+  el.className = 'on' + (kind ? ' ' + kind : '');
+  clearTimeout(flash._t);
+  flash._t = setTimeout(() => { el.className = ''; }, 2600);
+}
+
+// ---- 请求头行 ----
+function addHeaderRow(k, v){
+  const box = $('pmHeaders');
+  const row = document.createElement('div');
+  row.className = 'header-row';
+  const a = document.createElement('input');
+  a.type = 'text'; a.placeholder = 'Key'; a.value = k || '';
+  a.autocomplete = 'off'; a.spellcheck = false;
+  const b = document.createElement('input');
+  b.type = 'text'; b.placeholder = 'Value'; b.value = v || '';
+  b.autocomplete = 'off'; b.spellcheck = false;
+  const del = document.createElement('button');
+  del.className = 'del'; del.type = 'button'; del.textContent = '×';
+  del.title = '删除此行';
+  del.onclick = () => row.remove();
+  row.append(a, b, del);
+  box.appendChild(row);
+  return row;
+}
+
+function collectHeaders(){
+  const out = {};
+  $('pmHeaders').querySelectorAll('.header-row').forEach(row => {
+    const ins = row.querySelectorAll('input');
+    if (ins.length < 2) return;
+    const k = ins[0].value.trim(), v = ins[1].value.trim();
+    if (k && v) out[k] = v;
+  });
+  return out;
+}
+
+// ---- URL 历史 ----
+function loadHistory(){
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem('postman.history') || '[]'); } catch(e){}
+  if (!Array.isArray(list)) list = [];
+  $('pmHistory').innerHTML = list.slice(0, 12).map(u => '<option value="' + esc(u) + '"></option>').join('');
+  return list;
+}
+function pushHistory(url){
+  let list = loadHistory().filter(u => u !== url);
+  list.unshift(url);
+  try { localStorage.setItem('postman.history', JSON.stringify(list.slice(0, 20))); } catch(e){}
+  loadHistory();
+}
+
+// ---- 响应渲染 ----
+function formatBody(text){
+  const t = (text || '').trim();
+  if (t && (t.startsWith('{') || t.startsWith('['))){
+    try { return JSON.stringify(JSON.parse(t), null, 2); } catch(e){}
+  }
+  return text || '';
+}
+function renderResp(data, ms){
+  const st = $('pmStatus');
+  const ok = data.status >= 200 && data.status < 300;
+  st.textContent = data.status + (data.statusText ? ' ' + data.statusText : '');
+  st.className = 'status ' + (ok ? 'ok' : 'bad');
+  $('pmMs').textContent = ms + ' ms';
+
+  const body = formatBody(data.body || '');
+  const heads = Object.keys(data.headers || {})
+    .map(k => k + ': ' + data.headers[k]).join('\n');
+  LAST.body = body || '（无响应体）';
+  LAST.headers = heads || '（无响应头）';
+  LAST.raw = JSON.stringify({status:data.status, statusText:data.statusText,
+    headers:data.headers, body:data.body}, null, 2);
+
+  $('viewBody').innerHTML = '<div class="code">' + esc(LAST.body) + '</div>';
+  $('viewHeaders').innerHTML = '<div class="code">' + esc(LAST.headers) + '</div>';
+  $('viewRaw').innerHTML = '<div class="code">' + esc(LAST.raw) + '</div>';
+  $('respCard').style.display = '';
+}
+
+function showError(msg, ms){
+  $('respCard').style.display = '';
+  $('pmStatus').textContent = '失败';
+  $('pmStatus').className = 'status bad';
+  $('pmMs').textContent = ms + ' ms';
+  LAST.body = msg; LAST.headers = ''; LAST.raw = msg;
+  $('viewBody').innerHTML = '<div class="code" style="color:var(--err)">' + esc(msg) + '</div>';
+  $('viewHeaders').innerHTML = '<div class="empty">（无响应头）</div>';
+  $('viewRaw').innerHTML = '<div class="code">' + esc(msg) + '</div>';
+  flash(msg, 'err');
+}
+
+// ---- 发送 ----
+async function runRequest(){
+  const url = $('pmUrl').value.trim();
+  const method = $('pmMethod').value;
+  const bodyText = $('pmBody').value;
+  if (!url){ flash('请输入 URL', 'err'); return; }
+
+  const headers = collectHeaders();
+  const withBody = ['POST','PUT','PATCH'].includes(method);
+  if (withBody && bodyText.trim() && !headers['Content-Type'] && /^\s*[\[{]/.test(bodyText)){
+    headers['Content-Type'] = 'application/json';
+  }
+
+  const btn = $('pmSend');
+  btn.disabled = true; btn.textContent = '发送中…';
+  const started = Date.now();
+  try {
+    const r = await fetch('api/request', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ method, url, headers, body: withBody ? bodyText : '' }),
+    });
+    const d = await r.json();
+    const ms = Date.now() - started;
+    if (!r.ok || d.ok === false){
+      showError(d.error || ('HTTP ' + r.status), ms);
+    } else {
+      renderResp(d, ms);
+      pushHistory(url);
+    }
+  } catch(e){
+    showError('请求失败: ' + (e && e.message ? e.message : e), Date.now() - started);
+  } finally {
+    btn.disabled = false; btn.textContent = '发送';
+  }
+}
+
+// ---- 事件绑定 ----
+$('pmAddHeader').onclick = () => addHeaderRow();
+$('pmSend').onclick = runRequest;
+$('pmUrl').addEventListener('keydown', e => { if (e.key === 'Enter') runRequest(); });
+$('pmMethod').addEventListener('change', () => {
+  const withBody = ['POST','PUT','PATCH'].includes($('pmMethod').value);
+  $('bodyHint').textContent = withBody
+    ? '将作为请求体发送；JSON 会自动补 Content-Type'
+    : '仅 POST / PUT / PATCH 会发送请求体';
+  $('pmBody').style.opacity = withBody ? '1' : '.5';
+});
+document.querySelectorAll('.tab').forEach(tab => {
+  tab.onclick = () => {
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('on'));
+    document.querySelectorAll('.view').forEach(v => v.classList.remove('on'));
+    tab.classList.add('on');
+    $('view' + tab.dataset.v.charAt(0).toUpperCase() + tab.dataset.v.slice(1)).classList.add('on');
+  };
+});
+$('pmCopy').onclick = async () => {
+  const on = document.querySelector('.tab.on').dataset.v;
+  const txt = on === 'headers' ? LAST.headers : on === 'raw' ? LAST.raw : LAST.body;
+  try { await navigator.clipboard.writeText(txt); flash('已复制', 'ok'); }
+  catch(e){ flash('复制失败', 'err'); }
+};
+
+// 初始：一行请求头 + URL 历史
+addHeaderRow();
+loadHistory();
+</script>
+</body>
+</html>

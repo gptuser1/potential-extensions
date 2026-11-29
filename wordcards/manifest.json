@@ -1,0 +1,15 @@
+{
+  "id": "wordcards",
+  "name": "单词卡",
+  "version": "1.0.0",
+  "entry": "main",
+  "permissions": [],
+  "web": "web/index.html",
+  "icon": "icon.svg",
+  "color": "#2E6A55",
+  "description": "导入 CSV，按单元和顺序过单词卡",
+  "desktop": {
+    "card": "/card",
+    "group": "学习"
+  }
+}

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<base href="/ext/wordcards/">
+<title>学习 · 单词卡</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="study-body">
+<div class="study">
+  <header class="study-bar">
+    <a class="icon-btn" href="./" id="back-link" aria-label="返回词库">←</a>
+    <div class="mode-switch" role="group" aria-label="模式">
+      <button type="button" data-mode="manual">手动</button>
+      <button type="button" data-mode="auto">自动</button>
+    </div>
+    <div class="speed" id="speed" hidden>
+      <label>英 <input id="sec-x" type="number" min="0.5" max="30" step="0.5" value="3" inputmode="decimal"></label>
+      <label>中 <input id="sec-y" type="number" min="0.5" max="30" step="0.5" value="2" inputmode="decimal"></label>
+    </div>
+    <span class="counter" id="counter"></span>
+  </header>
+
+  <div class="phase-track"><div class="phase-fill" id="fill"></div></div>
+
+  <main class="stage" id="stage">
+    <div class="card" id="card">
+      <div class="word" id="front">加载中…</div>
+      <div class="meaning" id="back"></div>
+      <div class="hint" id="hint"></div>
+    </div>
+
+    <div class="done" id="done" hidden>
+      <h2>这一组过完了</h2>
+      <p class="done-meta" id="done-meta"></p>
+      <div class="done-actions">
+        <button class="btn primary" type="button" id="again">再来一遍</button>
+        <a class="btn" href="./" id="done-back">返回词库</a>
+      </div>
+    </div>
+  </main>
+
+  <footer class="study-foot">
+    <button class="btn ghost" type="button" id="prev">上一个</button>
+    <button class="btn ghost" type="button" id="pause" hidden>暂停</button>
+    <span class="foot-hint" id="foot-hint">空格翻面 · ← 上一个</span>
+  </footer>
+</div>
+<script src="common.js"></script>
+<script src="study.js"></script>
+</body>
+</html>

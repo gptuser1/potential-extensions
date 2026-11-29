@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<base href="/ext/wordcards/">
+<title>单词卡</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<main class="wrap">
+  <header class="page-head">
+    <h1>单词卡</h1>
+    <p class="sub">导入 CSV，按顺序分单元过词</p>
+  </header>
+
+  <div class="flash" id="flash" hidden></div>
+
+  <section class="panel">
+    <h2 class="panel-title">导入词库</h2>
+    <form id="import-form" class="import-form">
+      <label class="field file-field">
+        <span>CSV 文件</span>
+        <input type="file" id="file" accept=".csv,text/csv,text/plain" required>
+      </label>
+      <div class="field-row">
+        <label class="field">
+          <span>词库名</span>
+          <input type="text" id="name" placeholder="留空则用文件名" autocomplete="off" maxlength="60">
+        </label>
+      </div>
+      <button class="btn primary" type="submit" id="import-btn">导入</button>
+      <p class="hint">表头为 Front,Back；支持 UTF-8 / GBK。同名词库会追加，重复词自动跳过。</p>
+    </form>
+  </section>
+
+  <section class="section">
+    <div class="section-head">
+      <h2 class="section-title">词库</h2>
+      <span class="list-meta" id="list-meta"></span>
+    </div>
+    <ul class="list-grid" id="lists"></ul>
+    <p class="empty" id="empty" hidden>还没有词库，先导入一个 CSV。</p>
+  </section>
+</main>
+<script src="common.js"></script>
+<script src="index.js"></script>
+</body>
+</html>

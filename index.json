@@ -17,6 +17,28 @@
         "web/index.html",
         "icon.svg"
       ]
+    },
+    {
+      "id": "wordcards",
+      "name": "单词卡",
+      "version": "1.0.0",
+      "description": "导入 CSV，按单元和顺序过单词卡",
+      "color": "#2E6A55",
+      "permissions": [],
+      "path": "wordcards",
+      "files": [
+        "manifest.json",
+        "main.py",
+        "icon.svg",
+        "web/index.html",
+        "web/app.css",
+        "web/common.js",
+        "web/index.js",
+        "web/list.html",
+        "web/list.js",
+        "web/study.html",
+        "web/study.js"
+      ]
     }
   ]
 }

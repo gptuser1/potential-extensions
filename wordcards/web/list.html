@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<base href="/ext/wordcards/">
+<title>词库 · 单词卡</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<main class="wrap">
+  <header class="page-head">
+    <a class="back" href="./">← 全部词库</a>
+    <h1 id="title">词库</h1>
+    <p class="sub" id="sub"></p>
+  </header>
+
+  <div class="flash" id="flash" hidden></div>
+
+  <div id="content" hidden>
+    <div id="resume-slot"></div>
+
+    <section class="section">
+      <div class="section-head">
+        <h2 class="section-title">单元</h2>
+        <label class="unit-size">每单元
+          <input type="number" id="unit-size" min="5" max="500" step="5" inputmode="numeric">
+        </label>
+      </div>
+      <div class="unit-grid" id="unit-grid"></div>
+      <p class="empty" id="empty-hint" hidden>这个词库还没有单词。</p>
+    </section>
+
+    <section class="section">
+      <h2 class="section-title">自定义范围</h2>
+      <form method="get" action="study.html" class="range-form" id="range-form">
+        <input type="hidden" name="key" id="range-list">
+        <label class="field field-narrow"><span>从</span>
+          <input type="number" name="from" id="range-from" min="1" value="1">
+        </label>
+        <label class="field field-narrow"><span>到</span>
+          <input type="number" name="to" id="range-to" min="1" value="1">
+        </label>
+        <button class="btn primary" type="submit" id="range-btn">开始</button>
+      </form>
+    </section>
+
+    <section class="section settings">
+      <h2 class="section-title">词库设置</h2>
+      <button class="btn danger" type="button" id="delete-btn">删除词库</button>
+    </section>
+  </div>
+</main>
+<script src="common.js"></script>
+<script src="list.js"></script>
+</body>
+</html>

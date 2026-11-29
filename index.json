@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "name": "Potential 扩展仓库",
+  "updated": "2026-11-29",
+  "extensions": [
+    {
+      "id": "remote-demo",
+      "name": "远端示例",
+      "version": "1.0.0",
+      "description": "从远端仓库按需下载的示例扩展：页面、图标、计数与桌面卡片",
+      "color": "#7C5CFF",
+      "permissions": [],
+      "path": "remote-demo",
+      "files": [
+        "manifest.json",
+        "main.py",
+        "web/index.html",
+        "icon.svg"
+      ]
+    }
+  ]
+}

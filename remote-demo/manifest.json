@@ -1,0 +1,15 @@
+{
+  "id": "remote-demo",
+  "name": "远端示例",
+  "version": "1.0.0",
+  "entry": "main",
+  "permissions": [],
+  "web": "web/index.html",
+  "icon": "icon.svg",
+  "color": "#7C5CFF",
+  "description": "从远端仓库按需下载的示例扩展",
+  "desktop": {
+    "card": "/card",
+    "group": "示例"
+  }
+}

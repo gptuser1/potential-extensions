@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>远端示例</title>
+<style>
+html,body{margin:0;height:100%;background:#0B0D10;color:#E8ECF2}
+body{font:15px/1.6 -apple-system,"Noto Sans SC",system-ui,sans-serif;
+  display:flex;flex-direction:column;justify-content:center;padding:30px 24px}
+.badge{display:inline-flex;align-items:center;gap:6px;align-self:flex-start;
+  padding:4px 10px;border-radius:999px;background:#241c3f;color:#b9a7ff;
+  font-size:11.5px;letter-spacing:.02em;margin-bottom:16px}
+h1{font-size:24px;margin:0 0 6px;letter-spacing:-.02em}
+p{color:#7F8B99;font-size:13px;margin:0 0 22px}
+.card{background:#151A20;border:1px solid #252C35;border-radius:14px;
+  padding:16px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.num{font:600 30px/1 ui-monospace,Menlo,monospace;color:#b9a7ff}
+button{border:0;border-radius:10px;padding:11px 16px;background:#7C5CFF;
+  color:#fff;font:inherit;font-weight:550}
+button:active{transform:scale(.97)}
+.meta{margin-top:18px;color:#5d6875;font:11.5px/1.7 ui-monospace,Menlo,monospace;
+  word-break:break-all}
+</style></head><body>
+<div class="badge">来自远端仓库</div>
+<h1>远端示例</h1>
+<p>这个扩展由 App 从扩展仓库按需下载，代码、页面和图标都来自远端。</p>
+<div class="card">
+  <div>
+    <div style="color:#8f9aa8;font-size:11.5px">你按了</div>
+    <div class="num" id="n">0</div>
+  </div>
+  <button id="b">点一下</button>
+</div>
+<div class="meta" id="meta">读取内核信息…</div>
+<script>
+const n = document.getElementById('n');
+const meta = document.getElementById('meta');
+
+function render(v){
+  n.textContent = v;
+}
+
+fetch('api/state').then(r => r.json()).then(d => render(d.presses || 0));
+fetch('api/info').then(r => r.json()).then(d => {
+  meta.textContent = 'id=' + d.id + ' · kernel=' + d.version + ' · source=' + d.source;
+}).catch(e => { meta.textContent = 'info 读取失败：' + e; });
+
+document.getElementById('b').onclick = () => {
+  fetch('api/bump', {method: 'POST'})
+    .then(r => r.json())
+    .then(d => render(d.presses))
+    .catch(e => { meta.textContent = '请求失败：' + e; });
+};
+</script>
+</body></html>

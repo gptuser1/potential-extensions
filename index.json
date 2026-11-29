@@ -190,6 +190,29 @@
         "main.py",
         "web/index.html"
       ]
+    },
+    {
+      "id": "repl",
+      "name": "Python REPL",
+      "version": "1.0.0",
+      "description": "手机上的 Python 交互解释器：写代码立即看结果，变量跨输入保留，可现场探索 ctx 全部能力",
+      "color": "#3DDC84",
+      "permissions": [
+        "net",
+        "notify",
+        "task",
+        "port",
+        "store",
+        "bus",
+        "service"
+      ],
+      "type": "app",
+      "path": "repl",
+      "files": [
+        "manifest.json",
+        "main.py",
+        "web/index.html"
+      ]
     }
   ]
 }

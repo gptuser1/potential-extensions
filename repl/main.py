@@ -1,0 +1,132 @@
+"""Runtime REPL — 在手机上把 Python 当交互式解释器用。
+
+设计：
+  * ns 是持久命名空间，变量 / 函数 / import 跨多次执行保留（REPL 的灵魂）。
+  * 末行若是表达式，单独 eval 回显值；其余语句 exec。
+  * stdout / stderr 重定向到缓冲区，随结果一起回传。
+  * ctx 注入命名空间，可现场探索 kv / db / bus / store / http 等全部能力，
+    相当于一个运行时控制台，写扩展时调试非常顺手。
+
+稳定性：
+  * 内核 watchdog 对 /eval 调用有默认 5s 超时，死循环会被注入 CallTimeout
+    并停掉扩展。CallTimeout 继承 BaseException，下面只 except Exception，
+    不会吞掉超时信号。前端提示「单次约 5 秒上限」，要长任务请用 task。
+  * 这是自用扩展，ns 里是用户自己的代码，不做沙箱；能力边界就是 ctx 的权限。
+"""
+
+import ast
+import io
+import time
+import traceback
+from contextlib import redirect_stdout, redirect_stderr
+
+# 持久命名空间：跨请求保留。__name__ 设成非 __main__，避免误触 main 守卫。
+_ns = {"__name__": "__repl__"}
+_ctx = None
+
+
+def _setup_ns(ctx):
+    global _ctx, _ns
+    _ctx = ctx
+    _ns["ctx"] = ctx
+    _ns["help_repl"] = _help
+
+
+def _help():
+    return (
+        "REPL 速查：\n"
+        "  ctx.kv / ctx.db / ctx.fs   —— 无需权限，直接可用\n"
+        "  ctx.http / notify / task / port / store / bus / service —— 已授权\n"
+        "  dir(ctx) 列出全部能力；ctx.list_services() 看注册的服务\n"
+        "  末行写表达式会回显值；print() 的输出单独显示\n"
+        "  单次执行约 5 秒上限；重活用 ctx.task.every/at\n"
+        "  /reset 清空命名空间"
+    )
+
+
+def _jsonable(v):
+    """把任意对象压成可 JSON 序列化的形式。"""
+    if v is None or isinstance(v, (bool, int, float, str)):
+        return v
+    if isinstance(v, (list, tuple, set)):
+        return [_jsonable(x) for x in list(v)[:200]]
+    if isinstance(v, dict):
+        return {str(k): _jsonable(x) for k, x in list(v.items())[:200]}
+    return repr(v)
+
+
+def run(code):
+    """执行一段 Python，返回结构化结果给前端。"""
+    if not isinstance(code, str) or not code.strip():
+        return {"ok": False, "error": "代码为空"}
+
+    out, err = io.StringIO(), io.StringIO()
+    value = None
+    showed = False
+    started = time.perf_counter()
+
+    try:
+        tree = ast.parse(code, mode="exec")
+        body = tree.body
+        last = body[-1] if body else None
+
+        if isinstance(last, ast.Expr):
+            # 前面的语句先 exec，末行表达式单独 eval 回显
+            head = ast.Module(body=body[:-1], type_ignores=[])
+            expr = ast.Expression(body=last.value)
+            with redirect_stdout(out), redirect_stderr(err):
+                if head.body:
+                    exec(compile(head, "<repl>", "exec"), _ns)
+                value = eval(compile(expr, "<repl>", "eval"), _ns)
+            showed = value is not None
+        else:
+            with redirect_stdout(out), redirect_stderr(err):
+                exec(compile(tree, "<repl>", "exec"), _ns)
+    except Exception:
+        # 只捕获 Exception：watchdog 的 CallTimeout 是 BaseException，
+        # 会穿透到这里由内核处理（停扩展），符合预期。
+        return {
+            "ok": False,
+            "stdout": out.getvalue(),
+            "stderr": err.getvalue(),
+            "error": traceback.format_exc(limit=12),
+            "ms": round((time.perf_counter() - started) * 1000, 1),
+            "vars": sorted(k for k in _ns if not k.startswith("__")),
+        }
+
+    return {
+        "ok": True,
+        "stdout": out.getvalue(),
+        "stderr": err.getvalue(),
+        "result": _jsonable(value) if showed else None,
+        "showed": showed,
+        "ms": round((time.perf_counter() - started) * 1000, 1),
+        "vars": sorted(k for k in _ns if not k.startswith("__")),
+    }
+
+
+def reset():
+    """清空命名空间，恢复初始 ctx 注入。"""
+    global _ns
+    keys = [k for k in _ns if not k.startswith("__")]
+    _ns.clear()
+    _ns["__name__"] = "__repl__"
+    if _ctx is not None:
+        _ns["ctx"] = _ctx
+    _ns["help_repl"] = _help
+    return {"ok": True, "cleared": keys, "vars": sorted(k for k in _ns if not k.startswith("__"))}
+
+
+def state():
+    return {
+        "vars": sorted(k for k in _ns if not k.startswith("__")),
+        "has_ctx": _ctx is not None,
+    }
+
+
+def setup(ctx):
+    _setup_ns(ctx)
+    ctx.route.post("/eval", run)
+    ctx.route.post("/reset", reset)
+    ctx.route.get("/state", state)
+    ctx.log.info("REPL 就绪：POST /eval {code} / POST /reset / GET /state")

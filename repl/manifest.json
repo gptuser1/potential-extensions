@@ -1,0 +1,21 @@
+{
+  "id": "repl",
+  "name": "Python REPL",
+  "version": "1.0.0",
+  "entry": "main",
+  "permissions": [
+    "net",
+    "notify",
+    "task",
+    "port",
+    "store",
+    "bus",
+    "service"
+  ],
+  "web": "web/index.html",
+  "color": "#3DDC84",
+  "description": "手机上的 Python 交互解释器：写代码立即看结果，变量跨输入保留，可现场探索 ctx 全部能力",
+  "desktop": {
+    "group": "工具"
+  }
+}

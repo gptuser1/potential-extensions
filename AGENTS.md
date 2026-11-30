@@ -32,13 +32,18 @@ notes/
    使用 `1.2.3` 形式（可带 `-beta.1` / `+build`）。不要复用旧版本号覆盖已发布内容。
 5. `manifest.json` 是 UTF-8、JSON 合法；`id` / `name` / `version` / `entry` /
    `permissions` 五个必填字段齐全。
-6. 不提交密钥、token、用户数据、`data/`、`__pycache__`、`.git/`、日志。
-7. 不 `import` 别的扩展。跨扩展通信用 `ctx.store` / `ctx.bus` / `ctx.service`。
-8. 不把长任务放进 `setup()` 或同步 HTTP handler。单次扩展调用上限 **5 秒**。
-9. 页面请求自己的 API 一律用相对路径：`fetch('api/...')`。
-10. 新扩展复制 `remote-demo/` 的结构，但必须换掉 `id`、`name`、`version`、文案和图标。
-11. 结束前跑 §13 的自检脚本，必须输出 `OK`。
-12. 只声明真正用到的权限；权限只在加载时读一次，改了清单必须重载。
+6. 用第三方库时在 `manifest.json` 和 `index.json` 条目**都**写 `deps`（包名数组），
+   且只能来自允许的库：基线 `requests`/`pillow`，或设置页"可安装清单"里的包
+   （`numpy`/`scipy`/`pandas`/`matplotlib`/`lxml`/`cryptography`/`zstandard`/
+   `msgpack`/`cffi`/`pyyaml`）。App 负责检测与门控：缺库则不可获取/启用，
+   扩展不要自己检测或安装。版本约束只提示、不强制比对。详见 §2.6。
+7. 不提交密钥、token、用户数据、`data/`、`__pycache__`、`.git/`、日志。
+8. 不 `import` 别的扩展。跨扩展通信用 `ctx.store` / `ctx.bus` / `ctx.service`。
+9. 不把长任务放进 `setup()` 或同步 HTTP handler。单次扩展调用上限 **5 秒**。
+10. 页面请求自己的 API 一律用相对路径：`fetch('api/...')`。
+11. 新扩展复制 `remote-demo/` 的结构，但必须换掉 `id`、`name`、`version`、文案和图标。
+12. 结束前跑 §13 的自检脚本，必须输出 `OK`。
+13. 只声明真正用到的权限；权限只在加载时读一次，改了清单必须重载。
 
 ### NEVER
 
@@ -46,7 +51,7 @@ notes/
 - 不要把大 JSON 塞进 `ctx.kv`；高频/大量数据用 `ctx.db`。
 - 不要把敏感逻辑放前端：所有扩展页面共享同一个 localhost 源，前端不是安全边界。
 - 不要直接暴露 Android / Java API（Activity、Context、Intent）；需要系统能力就让内核加接口。
-- 不要依赖运行时 `pip install`；App 里没有 pip。
+- 不要在扩展里自己 `pip install` 或下载库；用 `deps` 声明，交给 App 的门控与设置页安装。
 - 不要在 `setup()` 里死循环、做网络等待或长时间计算。
 - 不要用绝对路径或 `../` 访问 `ctx.fs` / `ctx.cache` / `ctx.mount`，会被 `PermissionError` 拦下。
 - 不要把唯一副本放进 `ctx.cache`，用户随时可能清缓存。
@@ -165,6 +170,7 @@ README.md                  仓库说明
       "description": "一句话说明",
       "color": "#7C5CFF",
       "permissions": [],
+      "deps": ["matplotlib"],
       "path": "remote-demo",
       "files": ["manifest.json", "main.py", "web/index.html", "icon.svg"]
     }
@@ -175,6 +181,7 @@ README.md                  仓库说明
 - `path` 是扩展目录，通常等于 `id`。
 - `files` 相对 `path`，路径不能是绝对路径、不能含 `..` 或空段。
 - `manifest.json` 里的 `id` 必须与清单条目一致；`version` 必须同步。
+- `deps` 可选，用第三方库时必填，且必须与 `manifest.json.deps` 一致（见 §2.7）。
 - App 只下载选中扩展的 `files`，不会克隆整个仓库。
 
 ---
@@ -192,6 +199,7 @@ README.md                  仓库说明
 | `type` | 否 | string | `app`（默认，普通扩展）或 `theme`（主题包，不占桌面图标；见 2.6 与 THEMES.md） |
 | `theme` | 否 | string | 主题包 CSS 路径，相对扩展根；配合 `type: theme` 使用 |
 | `permissions` | 是 | array | 权限字符串数组，可为空 `[]` |
+| `deps` | 否 | array | 运行时库依赖，如 `["matplotlib", "numpy==1.26.2"]`；详见 [2.7](#27-运行时库依赖) |
 | `web` | 否 | string | 界面入口文件，相对扩展根；有它才会显示网页 |
 | `icon` | 否 | string | 图标路径，相对扩展根 |
 | `color` | 否 | string | 主题色 `#RRGGBB`，默认 `#4C8DFF` |
@@ -271,6 +279,26 @@ README.md                  仓库说明
 约束：注入前内核会断开 `</style`、去掉 `@import` 与 `expression/javascript:`，
 单个 CSS 上限 **256 KB**。主题被禁用或移除后自动回落内置样式。
 完整规范见主仓 [`docs/THEMES.md`](https://github.com/gptuser1/potential/blob/main/docs/THEMES.md)。
+
+### 2.7 运行时库依赖
+
+扩展用第三方库时在 `manifest.json` 和 `index.json` 条目**都**声明 `deps`：
+
+```json
+"deps": ["matplotlib", "numpy==1.26.2"]
+```
+
+- **允许的库**：基线 `requests` / `pillow`（随 APK 内置），以及设置页"可安装清单"
+  里的包（`numpy`、`scipy`、`pandas`、`matplotlib`、`lxml`、`cryptography`、
+  `zstandard`、`msgpack`、`cffi`、`pyyaml`，以 APP 的 `pkgmgr.VERIFIED` 为准）。
+  写别的名字算"未知库"，扩展无法启用。
+- **版本约束**（`==1.26.2`）仅用于提示，不强制比对；全局单版本，以 APP 清单为准。
+- **门控由 App 做**：获取前检查 `index.json.deps`（缺库拒绝获取）、启用时再查
+  `manifest.json.deps`（缺库拒绝启用）、加载时兜底（缺库不 import）。
+  **扩展不要自己检测、不要自己 pip install**。
+- 装齐库后刷新页面即可启用，无需重装扩展。
+- 带 `.so` 的原生库（matplotlib/numpy 等）由 App 预加载依赖，兼容性以真机为准。
+  参考实现：`matplotlib/`（Agg 后端出 PNG，前端 `<img src="data:image/png;base64,...">`）。
 
 ---
 

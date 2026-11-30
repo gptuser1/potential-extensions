@@ -194,7 +194,7 @@
     {
       "id": "repl",
       "name": "Python REPL",
-      "version": "1.0.1",
+      "version": "1.1.0",
       "description": "手机上的 Python 交互解释器：写代码立即看结果，变量跨输入保留，可现场探索 ctx 全部能力",
       "color": "#3DDC84",
       "permissions": [
@@ -224,6 +224,23 @@
       "permissions": [],
       "type": "app",
       "path": "2048",
+      "files": [
+        "manifest.json",
+        "main.py",
+        "web/index.html",
+        "icon.svg"
+      ]
+    },
+    {
+      "id": "matplotlib",
+      "name": "Matplotlib 绘图",
+      "version": "1.0.0",
+      "description": "把一组数字画成折线图：Agg 后端内存出图，PNG 直接显示；需先安装运行时包 matplotlib",
+      "color": "#4C8DFF",
+      "permissions": [],
+      "deps": ["matplotlib"],
+      "type": "app",
+      "path": "matplotlib",
       "files": [
         "manifest.json",
         "main.py",

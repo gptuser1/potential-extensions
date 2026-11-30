@@ -1,0 +1,14 @@
+{
+  "id": "matplotlib",
+  "name": "Matplotlib 绘图",
+  "version": "1.0.0",
+  "entry": "main",
+  "permissions": [],
+  "deps": ["matplotlib"],
+  "web": "web/index.html",
+  "color": "#4C8DFF",
+  "description": "把一组数字画成折线图：Agg 后端内存出图，PNG 直接显示在页面；依赖运行时包 matplotlib。",
+  "desktop": {
+    "group": "工具"
+  }
+}

@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<base href="/ext/matplotlib/">
+<title>Matplotlib 绘图</title>
+<style>
+:root{
+  --bg:#0B0D10;--panel:#141920;--line:#252C35;--text:#E8ECF2;
+  --dim:#7F8B99;--accent:#4C8DFF;--ok:#3DDC84;--err:#FF5C5C;--r:11px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--text)}
+body{font:14px/1.55 -apple-system,"Noto Sans SC","PingFang SC",system-ui,sans-serif;
+  padding:0 0 calc(28px + env(safe-area-inset-bottom));overscroll-behavior-y:contain}
+button,input,textarea{font-family:inherit}
+button{cursor:pointer}
+.topbar{position:sticky;top:0;z-index:10;background:rgba(11,13,16,.94);
+  -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);
+  border-bottom:1px solid var(--line);
+  padding:calc(12px + env(safe-area-inset-top)) 14px 12px;
+  display:flex;align-items:center;gap:8px}
+.topbar b{font-size:16px}
+.topbar small{color:var(--dim);font-size:11px;margin-left:auto}
+.wrap{padding:14px}
+.card{background:var(--panel);border:1px solid var(--line);
+  border-radius:14px;padding:14px;margin-bottom:14px}
+label{display:block;color:var(--dim);font-size:12px;margin:10px 0 4px}
+label:first-child{margin-top:0}
+input[type=text]{width:100%;background:#0E1319;border:1px solid var(--line);
+  border-radius:9px;color:var(--text);padding:10px 11px;font-size:13px}
+input[type=text]:focus{outline:none;border-color:var(--accent)}
+.row2{display:flex;gap:10px}
+.row2>*{flex:1;min-width:0}
+.opts{display:flex;align-items:center;gap:8px;margin-top:12px;color:var(--dim);font-size:12px}
+.opts input{accent-color:var(--accent);width:16px;height:16px}
+.acts{display:flex;gap:8px;margin-top:14px}
+.acts button{flex:1;background:var(--accent);border:0;color:#fff;
+  border-radius:10px;padding:11px;font-size:14px;font-weight:600}
+.acts button.ghost{background:#1B2129;color:var(--text)}
+.acts button:disabled{opacity:.5}
+.hint{color:var(--dim);font-size:11px;margin-top:10px;line-height:1.6}
+#msg{font-size:12px;margin-top:10px;min-height:18px}
+#msg.err{color:var(--err)}
+#msg.ok{color:var(--ok)}
+#chart{width:100%;border-radius:10px;border:1px solid var(--line);display:none}
+.empty{color:#5C6773;text-align:center;padding:40px 0;font-size:13px}
+</style>
+</head>
+<body>
+<div class="topbar"><b>📈 Matplotlib 绘图</b><small id="ver"></small></div>
+<div class="wrap">
+  <div class="card">
+    <label>X 数据（空格或逗号分隔）</label>
+    <input type="text" id="x" value="1 2 3 4 5 6 7">
+    <label>Y 数据</label>
+    <input type="text" id="y" value="1 4 9 16 25 36 49">
+    <div class="row2">
+      <div><label>标题（可选）</label><input type="text" id="title" value="y = x²"></div>
+    </div>
+    <div class="row2">
+      <div><label>X 轴（可选）</label><input type="text" id="xlabel" value="x"></div>
+      <div><label>Y 轴（可选）</label><input type="text" id="ylabel" value="y"></div>
+    </div>
+    <div class="opts"><input type="checkbox" id="grid" checked><label for="grid" style="margin:0">显示网格</label></div>
+    <div class="acts">
+      <button id="go" onclick="draw()">绘图</button>
+      <button class="ghost" onclick="clearAll()">清空</button>
+    </div>
+    <div id="msg"></div>
+    <div class="hint">数据点最多 2000 个。图片由 Python 的 Agg 后端在内存里生成，不写文件。</div>
+  </div>
+  <div class="card">
+    <img id="chart" alt="折线图">
+    <div class="empty" id="empty">还没有图表，填好数据点「绘图」</div>
+  </div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const msg = (t, cls) => { const e=$('msg'); e.textContent=t||''; e.className=cls||''; };
+
+fetch('api/version').then(r=>r.json()).then(d=>{
+  if(d.ok) $('ver').textContent = 'matplotlib ' + d.matplotlib;
+}).catch(()=>{});
+
+async function draw(){
+  const go=$('go'); go.disabled=true; msg('绘制中…','');
+  const body = {
+    x: $('x').value, y: $('y').value, title: $('title').value,
+    xlabel: $('xlabel').value, ylabel: $('ylabel').value,
+    grid: $('grid').checked,
+  };
+  try{
+    const r = await fetch('api/draw', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify(body), cache:'no-store'
+    });
+    const d = await r.json();
+    if(!r.ok || !d.ok){ msg(d.error || ('请求失败 '+r.status), 'err'); return; }
+    $('chart').src = 'data:image/png;base64,' + d.image;
+    $('chart').style.display='block';
+    $('empty').style.display='none';
+    msg('已生成 ' + d.points + ' 个点的图表', 'ok');
+  }catch(e){ msg('出错：'+e.message, 'err'); }
+  finally{ go.disabled=false; }
+}
+
+function clearAll(){
+  ['x','y','title','xlabel','ylabel'].forEach(id=>$(id).value='');
+  $('chart').style.display='none';
+  $('empty').style.display='block';
+  msg('');
+}
+</script>
+</body>
+</html>

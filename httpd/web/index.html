@@ -92,10 +92,9 @@ button{font:inherit;cursor:pointer}
     <div class="hd"><h2>服务</h2><span class="badge" id="state">读取中</span></div>
     <div class="urlrow">
       <div class="url" id="url">http://127.0.0.1:31080/</div>
-      <button class="btn primary" id="open">打开</button>
+      <button class="btn primary" id="copy">复制</button>
     </div>
     <div class="acts">
-      <button class="btn" id="copy">复制地址</button>
       <button class="btn" id="restart">重启</button>
       <button class="btn" id="toggle">停止</button>
     </div>
@@ -155,7 +154,6 @@ function render(s) {
   $('#toggle').textContent = on ? '停止' : '启动';
   $('#toggle').disabled = busy;
   $('#restart').disabled = busy;
-  $('#open').disabled = !on;
 
   $('#entries').textContent = s.root_exists ? (s.entries ?? 0) : '—';
   $('#hits').textContent = s.hits ?? 0;
@@ -221,20 +219,32 @@ async function act(path) {
   }
 }
 
-$('#open').onclick = () => {
-  const url = (last && last.url) || 'http://127.0.0.1:31080/';
-  const w = window.open(url, '_blank');
-  if (!w) location.href = url;
-};
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {}
+  // WebView 里 Clipboard API 可能被拒；execCommand 这层通常还能用。
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
 
 $('#copy').onclick = async () => {
   const text = (last && last.url) || 'http://127.0.0.1:31080/';
-  try {
-    await navigator.clipboard.writeText(text);
-    toast('地址已复制');
-  } catch {
-    prompt('复制访问地址', text);
-  }
+  if (await copyText(text)) toast('地址已复制，请到浏览器打开');
+  else prompt('复制访问地址', text);
 };
 
 $('#restart').onclick = () => act('restart');

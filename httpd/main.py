@@ -20,7 +20,7 @@ PORT = 31080
 MOUNT = "home"
 ROOT = "htdocs"
 URL = f"http://{HOST}:{PORT}/"
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 MIME = {
     ".html": "text/html; charset=utf-8",

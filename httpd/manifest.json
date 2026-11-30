@@ -1,7 +1,7 @@
 {
   "id": "httpd",
   "name": "本地静态服务",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "entry": "main",
   "type": "app",
   "permissions": ["net", "storage"],

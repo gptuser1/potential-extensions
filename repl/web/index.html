@@ -94,6 +94,7 @@ textarea#code:focus{border-color:var(--accent)}
 <div id="out">
   <div class="welcome"><b>Python REPL</b> — 输一行立刻看结果，变量会保留。
 末行是表达式时自动回显值；print 的输出单独显示。
+for / def 等没写完会进入续行（提示符变 ...），写完再运行。
 点下方片段试一下，或敲 help_repl() 看全部能力。</div>
 </div>
 
@@ -101,6 +102,7 @@ textarea#code:focus{border-color:var(--accent)}
   <button class="chip" data-c="1+1">1+1</button>
   <button class="chip" data-c="print('hello')">print('hello')</button>
   <button class="chip" data-c="[i*i for i in range(10)]">列表推导</button>
+  <button class="chip" data-c="for i in range(3):\n    print(i)">多行 for（分两次运行）</button>
   <button class="chip" data-c="x = 42\nx * 2">赋值+回显</button>
   <button class="chip" data-c="import math\nmath.pi">import math</button>
   <button class="chip" data-c="dir(ctx)">dir(ctx)</button>
@@ -120,6 +122,12 @@ textarea#code:focus{border-color:var(--accent)}
 <script>
 const $ = s => document.querySelector(s);
 const out = $('#out'), code = $('#code'), runBtn = $('#run'), stat = $('#stat');
+
+// 借鉴 Chaquopy console 的回滚上限：输出行太多会拖慢 WebView、吃内存，
+// 到顶就丢掉最早的一段（官方按字符数，这里按条目数，手机上更直观）。
+const MAX_ENTRIES = 300;
+// 续行缓冲区：Python 侧在 exec 前就判定 incomplete，所以累积重发不会重复执行。
+let pending = '';
 
 let history = [];
 try { history = JSON.parse(localStorage.getItem('repl.hist') || '[]'); } catch(e){}
@@ -142,30 +150,40 @@ function fmt(v){
 
 function flash(msg, kind){
   // 用一条临时 entry 显示轻提示
+  const stick = nearBottom();
   const d = document.createElement('div');
   d.className = 'entry';
   d.innerHTML = '<div class="stream ' + (kind||'stdout') + '">' + esc(msg) + '</div>';
   out.appendChild(d);
-  scroll();
+  trim(stick);
 }
 
-function scroll(){ out.scrollTop = out.scrollHeight; }
+// 只有用户本来就贴着底部时才自动跟随；上翻看历史时不被新输出拽回底部。
+// 这正是官方 ConsoleActivity.isScrolledToBottom 的用意。
+function nearBottom(){ return out.scrollHeight - out.scrollTop - out.clientHeight < 48; }
+function trim(stick){
+  while (out.children.length > MAX_ENTRIES) out.removeChild(out.firstChild);
+  if (stick) out.scrollTop = out.scrollHeight;
+}
 
 function render(d){
+  const stick = nearBottom();
   const e = document.createElement('div');
   e.className = 'entry';
-  let h = '<div class="cmd"><span class="ps">&gt;&gt;&gt;</span>' + esc(d.code) + '</div>';
+  // 续行时不显示 >>> 报错，改用 ... 提示符，输入原样回显。
+  const ps = d.incomplete ? '...' : '&gt;&gt;&gt;';
+  let h = '<div class="cmd"><span class="ps">' + ps + '</span>' + esc(d.code) + '</div>';
   if (d.stdout) h += '<div class="stream stdout">' + esc(d.stdout) + '</div>';
   if (d.stderr) h += '<div class="stream stderr">' + esc(d.stderr) + '</div>';
   if (d.ok && d.showed && d.result !== null)
     h += '<div class="stream result"><span class="lbl">=&gt;</span>' + esc(fmt(d.result)) + '</div>';
-  if (!d.ok && d.error)
+  if (!d.ok && d.error && !d.incomplete)
     h += '<div class="stream error">' + esc(d.error) + '</div>';
   if (d.ms != null)
     h += '<div class="meta">' + d.ms + ' ms</div>';
   e.innerHTML = h;
   out.appendChild(e);
-  scroll();
+  trim(stick);
 }
 
 async function api(path, body){
@@ -180,17 +198,28 @@ async function api(path, body){
 async function run(){
   const src = code.value;
   if (!src.trim()) return;
+  // 有未完成的块时，把新行接到缓冲区后整段重发（未 exec，无重复副作用）。
+  const full = pending ? pending + '\n' + src : src;
   runBtn.disabled = true;
   runBtn.textContent = '…';
   try {
-    const d = await api('api/eval', {code: src});
-    d.code = src;
-    render(d);
-    if (d.vars) stat.textContent = d.vars.length + ' vars';
-    history.push(src);
-    if (history.length > 100) history = history.slice(-100);
-    hIdx = history.length;
-    try { localStorage.setItem('repl.hist', JSON.stringify(history)); } catch(e){}
+    const d = await api('api/eval', {code: full});
+    d.code = full;
+    if (d.incomplete){
+      // 语句还没写完：存进缓冲区，提示符变 ...，不清输入历史。
+      pending = full;
+      code.placeholder = '... 继续输入（Ctrl+Enter 运行）';
+      render(d);
+    } else {
+      pending = '';
+      code.placeholder = '输入 Python 代码…';
+      render(d);
+      if (d.vars) stat.textContent = d.vars.length + ' vars';
+      history.push(full);
+      if (history.length > 100) history = history.slice(-100);
+      hIdx = history.length;
+      try { localStorage.setItem('repl.hist', JSON.stringify(history)); } catch(e){}
+    }
     code.value = '';
   } catch(e){
     flash('请求失败：' + e.message, 'error');
@@ -211,6 +240,9 @@ code.addEventListener('keydown', e => {
 $('#chips').addEventListener('click', e => {
   const c = e.target.closest('.chip');
   if (!c) return;
+  // 放弃未完成的续行块，避免把片段拼到半截代码后面。
+  pending = '';
+  code.placeholder = '输入 Python 代码…';
   // data-c 里的 \n 是字面反斜杠+n，还原成真实换行再填入。
   code.value = c.dataset.c.replace(/\\n/g, '\n');
   code.focus();
@@ -222,6 +254,8 @@ $('#clear').onclick = () => {
 };
 
 $('#reset').onclick = async () => {
+  pending = '';
+  code.placeholder = '输入 Python 代码…';
   try {
     const d = await api('api/reset', {});
     flash('已清空命名空间（' + (d.cleared||[]).length + ' 项）', 'stdout');

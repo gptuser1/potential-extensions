@@ -15,6 +15,7 @@
 """
 
 import ast
+import codeop
 import io
 import time
 import traceback
@@ -40,6 +41,7 @@ def _help():
         "  ctx.http / notify / task / port / store / bus / service —— 已授权\n"
         "  dir(ctx) 列出全部能力；ctx.list_services() 看注册的服务\n"
         "  末行写表达式会回显值；print() 的输出单独显示\n"
+        "  for / def / 括号未闭合会进入续行（提示符变 ...），写完再运行\n"
         "  单次执行约 5 秒上限；重活用 ctx.task.every/at\n"
         "  /reset 清空命名空间"
     )
@@ -65,6 +67,33 @@ def run(code):
     value = None
     showed = False
     started = time.perf_counter()
+
+    # 借鉴 CPython 自带 console 的做法：先用 codeop 判断这段代码是「写完」还是「待续行」。
+    # 手机端逐块输入时，for / def / 未闭合括号会让 ast.parse 直接抛 SyntaxError，
+    # 体验很差。这里提前识别 incomplete，让前端显示「…」等待下一行，而不是报错。
+    #
+    # 注意 codeop 用的是交互式语义：复合块要额外的结尾空行才算结束，而手机端
+    # 一次性提交的多行块通常没有那个空行。所以 codeop 说「未完成」时，再用
+    # ast.parse 复核：ast 能解析就是完整的，只有它也解析不了才算真的待续行。
+    try:
+        incomplete = codeop.compile_command(code) is None
+        if incomplete:
+            try:
+                ast.parse(code, mode="exec")
+                incomplete = False
+            except SyntaxError:
+                pass
+    except SyntaxError:
+        incomplete = False  # 真语法错误，交给下面的 exec/traceback 处理
+    if incomplete:
+        return {
+            "ok": False,
+            "incomplete": True,
+            "stdout": out.getvalue(),
+            "stderr": err.getvalue(),
+            "ms": round((time.perf_counter() - started) * 1000, 1),
+            "vars": sorted(k for k in _ns if not k.startswith("__")),
+        }
 
     try:
         tree = ast.parse(code, mode="exec")

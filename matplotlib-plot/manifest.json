@@ -1,7 +1,7 @@
 {
-  "id": "matplotlib",
+  "id": "matplotlib-plot",
   "name": "Matplotlib 绘图",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "entry": "main",
   "permissions": [],
   "deps": ["matplotlib"],

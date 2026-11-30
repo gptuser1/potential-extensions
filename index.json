@@ -232,15 +232,15 @@
       ]
     },
     {
-      "id": "matplotlib",
+      "id": "matplotlib-plot",
       "name": "Matplotlib 绘图",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "description": "把一组数字画成折线图：Agg 后端内存出图，PNG 直接显示；需先安装运行时包 matplotlib",
       "color": "#4C8DFF",
       "permissions": [],
       "deps": ["matplotlib"],
       "type": "app",
-      "path": "matplotlib",
+      "path": "matplotlib-plot",
       "files": [
         "manifest.json",
         "main.py",

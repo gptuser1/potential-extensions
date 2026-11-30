@@ -26,6 +26,9 @@ notes/
 1. 一个扩展只放在一个顶层目录 `<id>/`。只改这个目录和根 `index.json`。
 2. `id` = 目录名 = `manifest.json.id` = `index.json.extensions[].id`，正则：
    `^[a-z0-9][a-z0-9-]{0,62}$`。只能用小写字母、数字、连字符。
+   **不要用要 import 的第三方包或标准库名当 id**（如 `matplotlib`、`numpy`、`json`）：
+   内核会把 id 注册进 `sys.modules`，扩展里的 `import matplotlib` 会命中扩展自身，
+   典型报错是 `module 'matplotlib' has no attribute 'use'`。
 3. `index.json` 的 `files` 必须列出运行所需**全部**文件，且包含 `manifest.json`。
    没列出的文件 App 不会下载。
 4. 改代码就同时升 `manifest.json.version` 和 `index.json` 里的同名 `version`，
@@ -298,7 +301,7 @@ README.md                  仓库说明
   **扩展不要自己检测、不要自己 pip install**。
 - 装齐库后刷新页面即可启用，无需重装扩展。
 - 带 `.so` 的原生库（matplotlib/numpy 等）由 App 预加载依赖，兼容性以真机为准。
-  参考实现：`matplotlib/`（Agg 后端出 PNG，前端 `<img src="data:image/png;base64,...">`）。
+  参考实现：`matplotlib-plot/`（Agg 后端出 PNG，前端 `<img src="data:image/png;base64,...">`）。
 
 ---
 

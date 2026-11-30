@@ -70,7 +70,7 @@ input[type=text]:focus{outline:none;border-color:var(--accent)}
       <button class="ghost" onclick="clearAll()">清空</button>
     </div>
     <div id="msg"></div>
-    <div class="hint">数据点最多 2000 个。图片由 Python 的 Agg 后端在内存里生成，不写文件。</div>
+    <div class="hint">数据点最多 2000 个。图片由 Python 的 Agg 后端在内存里生成，落在扩展私有目录。<br>在 repl 里通过绘图服务画出的图，切回本页会自动显示为「最近一张」。</div>
   </div>
   <div class="card">
     <img id="chart" alt="折线图">
@@ -80,10 +80,25 @@ input[type=text]:focus{outline:none;border-color:var(--accent)}
 <script>
 const $ = id => document.getElementById(id);
 const msg = (t, cls) => { const e=$('msg'); e.textContent=t||''; e.className=cls||''; };
+let cleared = false;   // 用户主动「清空」后，暂停轮询恢复，直到下次主动绘图
 
 fetch('api/version').then(r=>r.json()).then(d=>{
   if(d.ok) $('ver').textContent = 'matplotlib ' + d.matplotlib;
 }).catch(()=>{});
+
+// 切到本页时读取「最近一张」。绘图服务（含从 repl 发起的调用）都会把结果
+// 落在扩展私有目录，页面按固定间隔取一次，用户不需要手动刷新。
+async function loadLatest(){
+  if (cleared) return;
+  try{
+    const r = await fetch('api/latest', {cache:'no-store'});
+    const d = await r.json();
+    if(!d.ok) return;
+    $('chart').src = 'data:image/png;base64,' + d.image;
+    $('chart').style.display = 'block';
+    $('empty').style.display = 'none';
+  }catch(e){ /* 页面未就绪时不打扰用户 */ }
+}
 
 async function draw(){
   const go=$('go'); go.disabled=true; msg('绘制中…','');
@@ -99,6 +114,7 @@ async function draw(){
     });
     const d = await r.json();
     if(!r.ok || !d.ok){ msg(d.error || ('请求失败 '+r.status), 'err'); return; }
+    cleared = false;
     $('chart').src = 'data:image/png;base64,' + d.image;
     $('chart').style.display='block';
     $('empty').style.display='none';
@@ -108,11 +124,17 @@ async function draw(){
 }
 
 function clearAll(){
+  cleared = true;
   ['x','y','title','xlabel','ylabel'].forEach(id=>$(id).value='');
   $('chart').style.display='none';
   $('empty').style.display='block';
   msg('');
 }
+
+loadLatest();
+setInterval(() => {
+  if (!document.hidden && !$('go').disabled) loadLatest();
+}, 4000);
 </script>
 </body>
 </html>

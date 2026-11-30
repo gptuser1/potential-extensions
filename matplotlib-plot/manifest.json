@@ -1,13 +1,13 @@
 {
   "id": "matplotlib-plot",
   "name": "Matplotlib 绘图",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "entry": "main",
-  "permissions": [],
+  "permissions": ["service", "store", "bus"],
   "deps": ["matplotlib"],
   "web": "web/index.html",
   "color": "#4C8DFF",
-  "description": "把一组数字画成折线图：Agg 后端内存出图，PNG 直接显示在页面；依赖运行时包 matplotlib。",
+  "description": "把一组数字画成折线图：Agg 后端出图，页面显示最近一张；绘图能力同时作为跨扩展服务提供，可在 repl 里调用。",
   "desktop": {
     "group": "工具"
   }

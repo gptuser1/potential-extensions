@@ -103,11 +103,20 @@ button{font:inherit;cursor:pointer}
   </section>
 
   <section class="card">
-    <div class="hd"><h2>根目录</h2><span class="badge" id="mode">—</span></div>
-    <div class="meta">
-      <div class="mi"><small>根目录</small><b class="mono">/</b></div>
+    <div class="hd"><h2>站点根目录</h2><span class="badge" id="mode">—</span></div>
+    <div class="urlrow">
+      <select class="url" id="rootSel">
+        <option value="">— 选择 / 下的目录 —</option>
+      </select>
+      <button class="btn primary" id="applyRoot">应用</button>
+    </div>
+    <div class="note" style="margin-top:8px">
+      <p>站点根取自虚拟根 <code>/</code> 下的一个目录，<code>/</code> 本身不可选。选中后 <code>/</code> 即该目录，<code>/a.txt</code> 对应 <code>/所选目录/a.txt</code>。</p>
+    </div>
+    <div class="meta" style="margin-top:10px">
+      <div class="mi"><small>当前根目录</small><b class="mono" id="curRoot">—</b></div>
       <div class="mi"><small>目录项</small><b id="entries">—</b></div>
-      <div class="mi"><small>访问路径</small><b class="mono">/&lt;目录项&gt;/...</b></div>
+      <div class="mi"><small>访问路径</small><b class="mono">/...</b></div>
       <div class="mi"><small>请求数</small><b id="hits">—</b></div>
     </div>
   </section>
@@ -115,14 +124,15 @@ button{font:inherit;cursor:pointer}
   <section class="card">
     <div class="hd"><h2>怎么放文件</h2></div>
     <div class="note">
-      <p>这是一个只读静态服务：以 <code>/</code> 为根，根下的每个目录项都是一个可浏览的目录。不提供上传、删除或脚本执行。</p>
+      <p>这是一个只读静态服务：把你在上方选中的根目录映射成站点。未选根目录、或 <code>/</code> 下没有目录时无法启动。不提供上传、删除或脚本执行。</p>
       <ol>
-        <li>在设置里添加目录，它会作为根目录下的一个目录项出现。</li>
-        <li>把 <code>index.html</code>、CSS、图片放进任意目录项里，路径即 <code>/目录项/文件</code>。</li>
+        <li>在设置里添加目录，它会作为 <code>/</code> 下的一个目录项出现。</li>
+        <li>在上方「站点根目录」里选一个目录项并点「应用」。</li>
+        <li>把 <code>index.html</code>、CSS、图片放进该目录，路径即 <code>/文件</code>、<code>/子目录/文件</code>。</li>
         <li>目录下没有 <code>index.html</code> 时自动显示文件列表；有则优先返回首页。</li>
-        <li>访问 <code>http://127.0.0.1:31080/</code>，端口由端口池分配，以页面显示的地址为准；只绑回环，不暴露局域网。</li>
+        <li>访问地址以页面显示为准，端口由端口池分配；只绑回环，不暴露局域网。</li>
       </ol>
-      <p>目录项是只读的，文件请用其他方式放进去。</p>
+      <p>目录是只读的，文件请用其他方式放进去。</p>
     </div>
   </section>
 
@@ -169,6 +179,25 @@ function render(s) {
     mode.className = 'badge';
   }
 
+  const sel = $('#rootSel');
+  if (sel) {
+    const roots = Array.isArray(s.roots) ? s.roots : [];
+    if (sel.dataset.key !== roots.join('\u0001') + '|' + (s.root || '')) {
+      sel.innerHTML = '<option value="">— 选择 / 下的目录 —</option>' +
+        roots.map(n => '<option value="/' + n + '">/' + n + '</option>').join('');
+      sel.dataset.key = roots.join('\u0001') + '|' + (s.root || '');
+    }
+    sel.value = s.root || '';
+    sel.disabled = busy;
+  }
+  const curRoot = $('#curRoot');
+  if (curRoot) curRoot.textContent = s.root || '（未选择）';
+  const applyBtn = $('#applyRoot');
+  if (applyBtn) {
+    applyBtn.disabled = busy || !(s.root || '');
+    applyBtn.textContent = (s.root && s.root === (last && last.root)) ? '应用' : '应用';
+  }
+
   const err = $('#err');
   if (s.error) {
     err.textContent = s.error;
@@ -179,8 +208,14 @@ function render(s) {
   }
 
   const warn = $('#warn');
-  if (s.ok && (s.entries ?? 0) === 0) {
-    warn.textContent = '根目录还没有目录项。先在设置里添加目录，再回来访问。';
+  if (!s.root) {
+    const empty = !(s.roots && s.roots.length);
+    warn.textContent = empty
+      ? '虚拟根目录 / 下还没有任何目录，服务无法启动。请先在设置里添加挂载目录，再回来选择。'
+      : '尚未选择站点根目录（/ 本身不可选）。请在上方选择一个目录并点「应用」后启动。';
+    warn.classList.add('on');
+  } else if (s.ok && (s.entries ?? 0) === 0) {
+    warn.textContent = '所选根目录还没有内容，先在设置里往该目录放文件，再回来访问。';
     warn.classList.add('on');
   } else {
     warn.classList.remove('on');
@@ -194,6 +229,32 @@ async function getStatus() {
     render(s);
   } catch (e) {
     render({running: false, error: '读取状态失败：' + e});
+  }
+}
+
+async function applyRootPick() {
+  if (busy) return;
+  const v = ($('#rootSel') && $('#rootSel').value) || '';
+  if (!v) { toast('请选择 / 下的一个目录，/ 本身不可选'); return; }
+  busy = true;
+  render(last || {});
+  try {
+    const r = await fetch('api/root', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({path: v}),
+      cache: 'no-store',
+    });
+    const d = await r.json();
+    if (d.status) render(d.status);
+    if (!d.ok) toast(d.error || '设置失败');
+    else toast(d.restarted ? '已切换根目录并重启服务' : '已设置站点根目录');
+  } catch (e) {
+    toast('设置失败：' + e);
+  } finally {
+    busy = false;
+    await getStatus();
+$('#applyRoot').onclick = applyRootPick;
   }
 }
 

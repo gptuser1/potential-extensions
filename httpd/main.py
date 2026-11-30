@@ -1,17 +1,21 @@
-"""httpd — 把 ctx.vfs 暴露成回环地址上的只读静态站点。
+"""httpd — 把 ctx.vfs 的某个子目录暴露成回环地址上的只读静态站点。
 
-文件系统只有一棵树，由内核的 ctx.vfs 提供：
-    /                 根目录
-    /home             根下的一个目录
+文件系统由内核的 ctx.vfs 提供一棵以 / 为根的树：
+    /                 虚拟根（不可作为站点根，也不直接对外）
+    /home             / 下的一个目录项
     /home/index.html  home 目录里的文件
 
-扩展不认识卷、不拆首段、不枚举目录项：URL 路径就是 ctx.vfs 的虚拟绝对路径，
-直接交给 is_dir / is_file / list / read_bytes。根目录列表、index.html 优先、
-目录浏览、路径防穿越，全部由 ctx.vfs 与 HTTP 解码层各管一段，不在扩展里
-重复实现一遍。
+用户在主页从 / 下的目录项里选一个作为「站点根目录」（如 /home），存进 ctx.kv。
+URL 空间以该根目录为顶：访问 / 即列出根目录，/a.txt 映射到 /home/a.txt。
+根目录未选、或 / 下没有任何目录项时，禁止启动并提示。
+
+扩展不认识卷、不拆首段、不枚举目录项：只把 URL 路径拼到所选根目录下，
+交给 is_dir / is_file / list / read_bytes。index.html 优先、目录浏览、路径防
+穿越，由 ctx.vfs 与 HTTP 解码层各管一段，不在扩展里重复实现一遍。
 
 实现要点：
   * HTTP 层只负责百分号解码与拒绝编码绕过；路径语义由 ctx.vfs 统一裁定。
+  * 越界防护：URL 里的 . / .. 段在解码层已被拒，URL 只能落到根目录之下。
   * 目录有 index.html 时优先返回；没有则生成 Index of 目录浏览页。
   * 只读，不提供上传/删除/脚本执行。
   * 端口走 ctx.port.acquire/release 记账，启停可重复，不残留占用。
@@ -28,7 +32,9 @@ from urllib.parse import quote, unquote, urlsplit
 
 HOST = "127.0.0.1"
 PORT = 31080
-VERSION = "1.2.0"
+VERSION = "1.3.0"
+
+ROOT_KEY = "root"  # ctx.kv 中保存所选站点根目录的键，取值形如 /home
 
 MIME = {
     ".html": "text/html; charset=utf-8",
@@ -130,6 +136,48 @@ def _decode_path(raw_path):
     return path, path.endswith("/")
 
 
+def _norm_root(raw):
+    """规范化并校验站点根目录：必须是 / 下的一级目录，/ 本身与空值均视为未设置。
+
+    返回规范形式（如 /home，无尾斜杠）；非法返回空串。
+    """
+    s = str(raw or "").strip()
+    if not s or s == "/":
+        return ""
+    if not s.startswith("/"):
+        s = "/" + s
+    s = s.rstrip("/")
+    parts = [p for p in s.split("/") if p]
+    # 只允许一级：/home 合法；/home/x 与非法字符均拒绝。
+    if len(parts) != 1:
+        return ""
+    name = parts[0]
+    if name in (".", "..") or "\\" in name or any(ord(c) < 32 for c in name):
+        return ""
+    return "/" + name
+
+
+def _map_vpath(root, url_path):
+    """把 URL 路径映射到所选根目录下的 vfs 绝对路径。url_path 以 / 开头。"""
+    if url_path == "/":
+        return root
+    return root.rstrip("/") + url_path
+
+
+def _list_roots(vfs):
+    """列出 / 下可作为站点根的目录项（仅目录），供主页选择。"""
+    try:
+        items = vfs.list("/") or []
+    except Exception:
+        return []
+    out = []
+    for it in items:
+        name = str(it.get("name") or "")
+        if name and it.get("dir"):
+            out.append(name)
+    return sorted(out)
+
+
 def _page(title, body):
     return f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
@@ -223,33 +271,38 @@ class Handler(BaseHTTPRequestHandler):
             srv.hits += 1
 
         try:
-            path, trailing = _decode_path(self.path)
+            url_path, trailing = _decode_path(self.path)
         except BadPath:
             return self._error(403, "路径不合法", head)
 
+        # URL 空间以所选根目录为顶：/ 即根目录，其余拼到根目录下。
         vfs = srv.vfs
+        root = srv.root
+        vpath = _map_vpath(root, url_path)
+
         try:
-            if vfs.is_dir(path):
-                if not trailing and path != "/":
-                    loc = quote(path + "/", safe="/")
+            if vfs.is_dir(vpath):
+                if not trailing and url_path != "/":
+                    loc = quote(url_path + "/", safe="/")
                     self.send_response(301)
                     self.send_header("Location", loc)
                     self.send_header("Content-Length", "0")
                     self.end_headers()
                     return
-                index = path.rstrip("/") + "/index.html"
+                index = vpath.rstrip("/") + "/index.html"
                 if vfs.is_file(index):
                     return self._file(vfs, index, head)
+                # 站点根（url_path == "/"）不显示返回上级。
                 return self._listing_html(
-                    path, vfs.list(path), head, show_parent=(path != "/")
+                    url_path, vfs.list(vpath), head, show_parent=(url_path != "/")
                 )
-            if vfs.is_file(path):
-                return self._file(vfs, path, head)
-            return self._error(404, "找不到 " + path, head)
+            if vfs.is_file(vpath):
+                return self._file(vfs, vpath, head)
+            return self._error(404, "找不到 " + url_path, head)
         except PermissionError:
             return self._error(403, "没有权限读取该路径", head)
         except (FileNotFoundError, OSError):
-            return self._error(404, "找不到 " + path, head)
+            return self._error(404, "找不到 " + url_path, head)
         except ValueError as e:
             return self._error(413, str(e), head)
 
@@ -287,8 +340,9 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, addr, handler, vfs, logger):
+    def __init__(self, addr, handler, vfs, root, logger):
         self.vfs = vfs
+        self.root = root
         self.logger = logger
         self.hits = 0
         self.hit_lock = threading.Lock()
@@ -353,6 +407,32 @@ def _boot(ctx):
         if _running():
             return True, ""
         _stop()
+
+        # 先解析并校验站点根目录：/ 不可选，未选或 / 下为空都禁止启动。
+        root = _norm_root(ctx.kv.get(ROOT_KEY))
+        if not root:
+            msg = "请先在「站点根目录」里选择一个目录（/ 本身不可选）后再启动。"
+            _set_error(msg)
+            ctx.log.info("httpd: 未配置站点根目录，禁止启动")
+            return False, msg
+        try:
+            roots = _list_roots(ctx.vfs)
+        except Exception as e:
+            msg = f"读取虚拟根目录失败：{e}"
+            _set_error(msg)
+            ctx.log.error("httpd: " + msg)
+            return False, msg
+        if not roots:
+            msg = "虚拟根目录 / 下还没有任何目录项，请先在设置里添加目录后再启动。"
+            _set_error(msg)
+            ctx.log.info("httpd: / 下无目录项，禁止启动")
+            return False, msg
+        if not ctx.vfs.is_dir(root):
+            msg = f"所选根目录 {root} 不存在或不是目录，请重新选择。"
+            _set_error(msg)
+            ctx.log.info("httpd: " + msg)
+            return False, msg
+
         try:
             port = ctx.port.acquire(PORT)
         except Exception as e:
@@ -361,7 +441,7 @@ def _boot(ctx):
             ctx.log.error("httpd: " + msg)
             return False, msg
         try:
-            srv = Server((HOST, port), Handler, ctx.vfs, ctx.log)
+            srv = Server((HOST, port), Handler, ctx.vfs, root, ctx.log)
         except OSError as e:
             ctx.port.release(port)
             msg = f"无法监听 {HOST}:{port}：{e}"
@@ -389,11 +469,7 @@ def _boot(ctx):
             _started_at = time.time()
             _error = ""
         th.start()
-        try:
-            count = len(ctx.vfs.list("/"))
-        except Exception:
-            count = 0
-        ctx.log.info(f"httpd 已启动 {_url(port)}，根目录 /，{count} 个目录项")
+        ctx.log.info(f"httpd 已启动 {_url(port)}，站点根目录 {root}")
         return True, ""
 
 
@@ -404,13 +480,15 @@ def _status(ctx):
         hits = _server.hits if _server is not None else 0
         error = _error
         port = _port or PORT
+    root = _norm_root(ctx.kv.get(ROOT_KEY))
     out = {
         "ok": True,
         "running": running,
         "url": _url(port),
         "host": HOST,
         "port": port,
-        "root": "/",
+        "root": root,
+        "roots": _list_roots(ctx.vfs),
         "entries": 0,
         "hits": hits,
         "kernel": ctx.kernel,
@@ -419,7 +497,15 @@ def _status(ctx):
         "error": error,
     }
     try:
-        out["entries"] = len(ctx.vfs.list("/"))
+        if root:
+            out["entries"] = len(ctx.vfs.list(root))
+            if not ctx.vfs.is_dir(root):
+                out["ok"] = False
+                if not out["error"]:
+                    out["error"] = f"所选根目录 {root} 不存在或不是目录"
+        else:
+            # 未选根目录时 entries 反映 / 下可选目录项数量，便于前端提示。
+            out["entries"] = len(out["roots"])
     except Exception as e:
         out["ok"] = False
         if not out["error"]:
@@ -433,6 +519,28 @@ def setup(ctx):
 
     def status():
         return _status(ctx)
+
+    def roots():
+        return {"ok": True, "roots": _list_roots(ctx.vfs), "root": _norm_root(ctx.kv.get(ROOT_KEY))}
+
+    def set_root(path=""):
+        # path: "/home"；/ 本身与空值非法。保存后若在运行则重启生效。
+        root = _norm_root(path)
+        if not root:
+            return {"ok": False, "error": "根目录需为 / 下的一级目录，/ 本身不可选。", "status": _status(ctx)}
+        try:
+            if not ctx.vfs.is_dir(root):
+                return {"ok": False, "error": f"{root} 不存在或不是目录。", "status": _status(ctx)}
+        except Exception as e:
+            return {"ok": False, "error": str(e), "status": _status(ctx)}
+        ctx.kv.set(ROOT_KEY, root)
+        running = _running()
+        if running:
+            _stop()
+            ok, msg = _boot(ctx)
+            if not ok:
+                return {"ok": False, "error": msg, "status": _status(ctx)}
+        return {"ok": True, "root": root, "restarted": running, "status": _status(ctx)}
 
     def start():
         ok, msg = _boot(ctx)
@@ -448,10 +556,14 @@ def setup(ctx):
         return {"ok": ok, "error": msg, "status": _status(ctx)}
 
     ctx.route.get("/status", status)
+    ctx.route.get("/roots", roots)
+    ctx.route.post("/root", set_root)
     ctx.route.post("/start", start)
     ctx.route.post("/stop", stop)
     ctx.route.post("/restart", restart)
-    _boot(ctx)
+    # 仅在已配置有效根目录时才自启；否则等用户在主页选好后启动。
+    if _norm_root(ctx.kv.get(ROOT_KEY)):
+        _boot(ctx)
 
 
 def teardown(ctx=None):

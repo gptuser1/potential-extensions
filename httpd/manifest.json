@@ -1,14 +1,14 @@
 {
   "id": "httpd",
   "name": "本地静态服务",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "entry": "main",
   "type": "app",
   "permissions": ["net", "storage", "port"],
   "web": "web/index.html",
   "icon": "icon.svg",
   "color": "#2E9E6B",
-  "description": "把内核的 / 虚拟根目录映射为只读静态站点：URL 路径即虚拟路径，支持 index.html、目录浏览与 HEAD",
+  "description": "只读静态站点：主页可选择 / 下的目录作为站点根目录（/ 本身不可选），未选择则禁止启动；支持 index.html、目录浏览与 HEAD",
   "desktop": {
     "group": "工具"
   }

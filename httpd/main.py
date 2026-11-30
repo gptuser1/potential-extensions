@@ -19,8 +19,7 @@ HOST = "127.0.0.1"
 PORT = 31080
 MOUNT = "home"
 ROOT = "htdocs"
-URL = f"http://{HOST}:{PORT}/"
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 
 MIME = {
     ".html": "text/html; charset=utf-8",
@@ -300,6 +299,11 @@ _volume = None
 _ctx = None
 _error = ""
 _started_at = 0.0
+_port = 0
+
+
+def _url(port=None):
+    return f"http://{HOST}:{port or _port or PORT}/"
 
 
 def _running():
@@ -314,12 +318,18 @@ def _set_error(msg):
 
 
 def _stop():
-    global _server, _thread, _started_at
+    global _server, _thread, _started_at, _port
     with _lock:
         srv, th = _server, _thread
+        port, _port = _port, 0
         _server = None
         _thread = None
         _started_at = 0.0
+    if port and _ctx is not None:
+        try:
+            _ctx.port.release(port)
+        except Exception:
+            pass
     if srv is not None:
         try:
             srv.shutdown()
@@ -358,7 +368,7 @@ def _volume_for(ctx):
 
 def _boot(ctx):
     """启动静态服务；失败时记录 _error，不抛给加载器。"""
-    global _server, _thread, _volume, _error, _started_at
+    global _server, _thread, _volume, _error, _started_at, _port
     with _boot_lock:
         if _running():
             return True, ""
@@ -372,15 +382,24 @@ def _boot(ctx):
 
         _stop()
         try:
-            srv = Server((HOST, PORT), Handler, vol, ctx.log)
+            port = ctx.port.acquire(PORT)
+        except Exception as e:
+            msg = f"申请端口失败：{e}"
+            _set_error(msg)
+            ctx.log.error("httpd: " + msg)
+            return False, msg
+        try:
+            srv = Server((HOST, port), Handler, vol, ctx.log)
         except OSError as e:
-            msg = f"无法监听 {HOST}:{PORT}：{e}"
+            ctx.port.release(port)
+            msg = f"无法监听 {HOST}:{port}：{e}"
             if getattr(e, "errno", None) in (48, 98):
-                msg += "。端口已被占用；httpd 不会静默换端口，请先释放 31080。"
+                msg += "。端口已被占用；请释放后重试。"
             _set_error(msg)
             ctx.log.error("httpd: " + msg)
             return False, msg
         except Exception as e:
+            ctx.port.release(port)
             msg = f"启动失败：{type(e).__name__}: {e}"
             _set_error(msg)
             ctx.log.error("httpd: " + msg)
@@ -394,12 +413,13 @@ def _boot(ctx):
         )
         with _lock:
             _server, _thread, _volume = srv, th, vol
+            _port = port
             _started_at = time.time()
             _error = ""
         th.start()
         if created:
             ctx.log.info(f"httpd 已创建 {MOUNT}/{ROOT}/")
-        ctx.log.info(f"httpd 已启动 {URL}，根目录 {MOUNT}/{ROOT}/")
+        ctx.log.info(f"httpd 已启动 {_url(port)}，根目录 {MOUNT}/{ROOT}/")
         return True, ""
 
 
@@ -409,12 +429,13 @@ def _status(ctx):
         started_at = _started_at
         hits = _server.hits if _server is not None else 0
         error = _error
+        port = _port or PORT
     out = {
         "ok": True,
         "running": running,
-        "url": URL,
+        "url": _url(port),
         "host": HOST,
-        "port": PORT,
+        "port": port,
         "mount": MOUNT,
         "root": f"{MOUNT}/{ROOT}",
         "kernel": ctx.kernel,

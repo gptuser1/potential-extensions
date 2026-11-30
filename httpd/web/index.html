@@ -120,7 +120,7 @@ button{font:inherit;cursor:pointer}
         <li>设置 → 挂载卷，选一个文件夹，卷名填 <code>home</code>。</li>
         <li>在该文件夹里建 <code>htdocs/</code>，把 <code>index.html</code>、CSS、图片放进去。</li>
         <li>目录下没有 <code>index.html</code> 时自动显示文件列表；有则优先返回首页。</li>
-        <li>访问地址固定为 <code>http://127.0.0.1:31080/</code>，只绑回环，不暴露局域网。</li>
+        <li>访问地址优先 <code>http://127.0.0.1:31080/</code>，被占用时由端口池顺延；只绑回环，不暴露局域网。</li>
       </ol>
       <p>如果 <code>htdocs/</code> 不存在，扩展会尝试创建；这要求 <code>home</code> 卷是可写模式。</p>
     </div>

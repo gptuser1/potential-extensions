@@ -1,10 +1,10 @@
 {
   "id": "httpd",
   "name": "本地静态服务",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "entry": "main",
   "type": "app",
-  "permissions": ["net", "storage"],
+  "permissions": ["net", "storage", "port"],
   "web": "web/index.html",
   "icon": "icon.svg",
   "color": "#2E9E6B",

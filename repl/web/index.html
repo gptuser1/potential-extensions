@@ -102,7 +102,7 @@ textarea#code:focus{border-color:var(--accent)}
   <div class="welcome"><b>Python REPL</b> — 输一行立刻看结果，变量会保留。
 末行是表达式时自动回显值；print 的输出单独显示。
 for / def 等没写完会进入续行（提示符变 ...），写完再运行。
-下方「按路径执行」可读文件里的脚本，变量仍留在同一命名空间。
+下方「按路径执行」可读 / 开头的路径，如 /home/demo.py，变量仍留在同一命名空间。
 点片段试一下，或敲 help_repl() 看全部能力（含跨扩展服务调用）。</div>
 </div>
 
@@ -125,7 +125,7 @@ for / def 等没写完会进入续行（提示符变 ...），写完再运行。
     <button id="run">运行</button>
   </div>
   <div class="filerow">
-    <input id="path" placeholder="路径，如 scripts/demo.py" spellcheck="false">
+    <input id="path" placeholder="路径，如 /home/scripts/demo.py" spellcheck="false">
     <button id="runfile">按路径执行</button>
   </div>
   <div class="hint"><span>↑↓ 翻历史 · Ctrl+Enter 运行</span><span>单次约 5s 上限</span></div>

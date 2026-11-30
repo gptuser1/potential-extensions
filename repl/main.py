@@ -9,9 +9,8 @@
 
 本次新增：
   * run_file(path) / POST /run {path}：按「路径」读取源码并执行，复用同一
-    命名空间与同一套执行/回显逻辑。路径是一棵以 / 为根的目录树：首段是
-    根下的目录项，其余段是该项内的相对路径；未写目录项时用默认目录项。
-    用户视角里只有「路径」，目录项的选择留在内核边界，不暴露给用户。
+    命名空间与同一套执行/回显逻辑。路径直接交给 ctx.vfs 的虚拟根，扩展
+    不拆首段、不枚举目录项、不设默认项；用户视角里只有普通路径。
   * 帮助文本补上跨扩展服务调用示例（ctx.use(...)），与 AGENTS.md 的
     跨扩展调用契约一致。
 
@@ -33,10 +32,6 @@ from contextlib import redirect_stdout, redirect_stderr
 _ns = {"__name__": "__repl__"}
 _ctx = None
 
-# 未显式写目录项时的默认项。仅内部使用，不出现在帮助文本与前端文案里。
-DEFAULT_DIR = "home"
-
-
 def _setup_ns(ctx):
     global _ctx, _ns
     _ctx = ctx
@@ -49,8 +44,8 @@ def _help():
     return (
         "REPL 速查：\n"
         "  ctx.kv / ctx.db / ctx.fs   —— 无需权限，直接可用\n"
-        "  run_file('scripts/demo.py') —— 按路径执行文件，变量保留在同一命名空间\n"
-        "  路径首段可指定根目录项，如 run_file('photos/a/b.py')\n"
+        "  run_file('/home/scripts/demo.py') —— 按路径执行文件，变量留在同一命名空间\n"
+        "  ctx.vfs.list('/') 看根下目录；ctx.vfs.list('/home') 看该目录下文件\n"
         "  r = ctx.use('matplotlib-plot.draw').draw(x='1 2 3', y='4 5 6')\n"
         "      —— 跨扩展服务调用：在 repl 里画图，切到绘图扩展能看到\n"
         "      （返回值含 base64 图，建议赋值给变量，别让它作为末行回显）\n"
@@ -86,45 +81,6 @@ def _empty_error(error, started):
     }
 
 
-def _resolve_source(path):
-    """把用户给的路径解析成 (源码, 目录项, 相对路径)。
-
-    路径空间与 httpd 一致：根目录下是目录项，首段命中目录项就作为该项，
-    否则落默认项；其余段是项内相对路径。绝对路径、.. 、控制字符的拦截
-    全部交给内核的卷适配器，这里不重复实现一遍防线。
-    """
-    if not isinstance(path, str) or not path.strip():
-        raise ValueError("路径不能为空")
-    if _ctx is None:
-        raise RuntimeError("REPL 尚未就绪")
-
-    p = path.strip().lstrip("/")
-    if not p:
-        raise ValueError("路径不能为空")
-    parts = p.split("/")
-
-    names = _ctx.mount.names()
-    if not names:
-        raise RuntimeError("还没有可用的目录，请先到设置里添加")
-    if parts[0] in names:
-        directory = parts[0]
-        rel = "/".join(parts[1:])
-    else:
-        directory = DEFAULT_DIR if DEFAULT_DIR in names else names[0]
-        rel = p
-    if not rel:
-        raise ValueError("路径指向目录，请给出具体的文件")
-
-    vol = _ctx.mount.get(directory)
-    try:
-        source = vol.read_text(rel)
-    except PermissionError as e:
-        raise PermissionError(f"无法读取路径 «{p}»：{e}") from e
-    except (OSError, ValueError) as e:
-        raise RuntimeError(f"无法读取路径 «{p}»：{type(e).__name__}: {e}") from e
-    return source, directory, rel
-
-
 def run_file(path):
     """按路径执行文件中的 Python 源码，结果与 run() 同构。
 
@@ -133,7 +89,12 @@ def run_file(path):
     """
     started = time.perf_counter()
     try:
-        source, _, _ = _resolve_source(path)
+        if not isinstance(path, str) or not path.strip():
+            raise ValueError("路径不能为空")
+        if _ctx is None:
+            raise RuntimeError("REPL 尚未就绪")
+        # 路径语义（/ 开头、越界、目录项存在与否）全部由 ctx.vfs 裁定。
+        source = _ctx.vfs.read_text(path.strip())
     except Exception as e:
         return _empty_error(type(e).__name__ + ": " + str(e), started)
 

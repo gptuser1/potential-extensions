@@ -153,6 +153,16 @@ function toast(text) {
   toast._t = setTimeout(() => el.classList.remove('on'), 1800);
 }
 
+function syncApply() {
+  const sel = $('#rootSel');
+  const applyBtn = $('#applyRoot');
+  if (!sel || !applyBtn) return;
+  const cur = sel.value || '';
+  const saved = (last && last.root) || '';
+  // 选中了某个目录、且与已保存根不同时才可点「应用」
+  applyBtn.disabled = !!busy || !cur || cur === saved;
+}
+
 function render(s) {
   last = s;
   const on = !!s.running;
@@ -182,21 +192,21 @@ function render(s) {
   const sel = $('#rootSel');
   if (sel) {
     const roots = Array.isArray(s.roots) ? s.roots : [];
-    if (sel.dataset.key !== roots.join('\u0001') + '|' + (s.root || '')) {
+    const key = roots.join('\u0001') + '|' + (s.root || '');
+    if (sel.dataset.key !== key) {
       sel.innerHTML = '<option value="">— 选择 / 下的目录 —</option>' +
         roots.map(n => '<option value="/' + n + '">/' + n + '</option>').join('');
-      sel.dataset.key = roots.join('\u0001') + '|' + (s.root || '');
+      sel.dataset.key = key;
+      // 仅当目录列表或已保存根真正变化时才同步选中值，
+      // 不要每次轮询都覆盖用户正在选择的值
+      sel.value = s.root || '';
+      sel.dataset.synced = key;
     }
-    sel.value = s.root || '';
     sel.disabled = busy;
   }
   const curRoot = $('#curRoot');
   if (curRoot) curRoot.textContent = s.root || '（未选择）';
-  const applyBtn = $('#applyRoot');
-  if (applyBtn) {
-    applyBtn.disabled = busy || !(s.root || '');
-    applyBtn.textContent = (s.root && s.root === (last && last.root)) ? '应用' : '应用';
-  }
+  syncApply();
 
   const err = $('#err');
   if (s.error) {
@@ -254,7 +264,6 @@ async function applyRootPick() {
   } finally {
     busy = false;
     await getStatus();
-$('#applyRoot').onclick = applyRootPick;
   }
 }
 
@@ -307,6 +316,8 @@ $('#copy').onclick = async () => {
 
 $('#restart').onclick = () => act('restart');
 $('#toggle').onclick = () => act(last && last.running ? 'stop' : 'start');
+$('#rootSel').onchange = syncApply;
+$('#applyRoot').onclick = applyRootPick;
 
 getStatus();
 setInterval(() => {

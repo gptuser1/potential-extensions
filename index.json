@@ -234,7 +234,7 @@
     {
       "id": "httpd",
       "name": "本地静态服务",
-      "version": "1.3.0",
+      "version": "1.3.1",
       "description": "只读静态站点：主页可选 / 下目录作站点根，/ 不可选，未选禁启",
       "color": "#2E9E6B",
       "permissions": [

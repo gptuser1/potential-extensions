@@ -32,7 +32,7 @@ from urllib.parse import quote, unquote, urlsplit
 
 HOST = "127.0.0.1"
 PORT = 31080
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 
 ROOT_KEY = "root"  # ctx.kv 中保存所选站点根目录的键，取值形如 /home
 

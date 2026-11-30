@@ -1,9 +1,19 @@
-"""httpd — 把 home 挂载卷的 htdocs/ 作为只读静态站点暴露在回环地址。
+"""httpd — 把「根目录」暴露成回环地址上的只读静态站点。
 
-为什么不用 SimpleHTTPRequestHandler(directory=...)：Potential 的挂载卷是
-SAF 适配器，扩展拿不到真实路径，只能通过 ctx.mount 的相对路径接口读写。
-这里因此自己实现 do_GET/do_HEAD，用 Volume 的 is_dir / is_file / list /
-read_bytes 完成静态服务与目录浏览。
+用户视角只有一棵目录树：
+    /                 根目录，下面是一组目录项
+    /<目录项>/        某个目录项的内部根
+    /<目录项>/<...>   该项内的相对路径
+
+目录项由内核的文件能力提供，扩展只按名字取用；URL、状态字段、页面文案里
+都不出现「挂载」「卷」这类内核概念，用户看到的就是普通路径与目录列表。
+
+实现要点：
+  * 不用 SimpleHTTPRequestHandler(directory=...)：这里拿不到真实路径，只能通过
+    内核的卷适配器按相对路径读写（is_dir / is_file / list / read_bytes / size）。
+  * 目录有 index.html 时优先返回；没有则生成 Index of 目录浏览页。
+  * 双重百分号解码 + . / .. 段拦截，防穿越；只读，不提供上传/删除/脚本执行。
+  * 端口走 ctx.port.acquire/release 记账，启停可重复，不残留占用。
 """
 
 import html
@@ -17,9 +27,7 @@ from urllib.parse import quote, unquote, urlsplit
 
 HOST = "127.0.0.1"
 PORT = 31080
-MOUNT = "home"
-ROOT = "htdocs"
-VERSION = "1.0.2"
+VERSION = "1.1.0"
 
 MIME = {
     ".html": "text/html; charset=utf-8",
@@ -92,7 +100,7 @@ def _fmt_time(ts):
 
 
 def _decode_path(raw_path):
-    """返回 (相对 htdocs 的路径, 是否以 / 结尾)，非法路径抛 BadPath。
+    """返回 (路径段列表, 是否以 / 结尾)，非法路径抛 BadPath。
 
     做两次百分号解码，专门拦住 %2e%2e / %252e%252e 这类绕过；
     服务时只使用第一次解码后的路径。
@@ -116,10 +124,7 @@ def _decode_path(raw_path):
         raise BadPath()
 
     parts = [seg for seg in path.strip("/").split("/") if seg]
-    if any(seg in (".", "..") for seg in parts):
-        raise BadPath()
-    rel = "/".join(parts)
-    return rel, path.endswith("/")
+    return parts, path.endswith("/")
 
 
 def _page(title, body):
@@ -159,10 +164,9 @@ def _error_body(status, message):
     )
 
 
-def _listing_body(rel, items):
-    display = "/" + (rel + "/" if rel else "")
+def _listing_body(display, items, show_parent=True):
     rows = []
-    if rel:
+    if show_parent:
         rows.append(
             "<tr><td class='name dir'><a href='../'>../</a></td>"
             "<td class='size'>—</td><td class='time'>—</td></tr>"
@@ -187,7 +191,7 @@ def _listing_body(rel, items):
         rows.append("<tr><td colspan='3' class='empty'>空目录</td></tr>")
     body = (
         f"<h1>Index of {html.escape(display)}</h1>"
-        f"<div class='sub'>home/{ROOT}{html.escape('/' + rel if rel else '')}</div>"
+        f"<div class='sub'>{html.escape(display)}</div>"
         "<table><thead><tr><th>名称</th><th>大小</th><th>修改时间</th></tr></thead>"
         "<tbody>" + "".join(rows) + "</tbody></table>"
         "<footer>Potential httpd · 只读静态服务</footer>"
@@ -216,29 +220,45 @@ class Handler(BaseHTTPRequestHandler):
             srv.hits += 1
 
         try:
-            rel, trailing = _decode_path(self.path)
+            parts, trailing = _decode_path(self.path)
         except BadPath:
             return self._error(403, "路径不合法", head)
 
-        full = ROOT if not rel else ROOT + "/" + rel
+        mount = srv.mount
+        try:
+            names = mount.names()
+        except PermissionError:
+            return self._error(403, "没有权限读取根目录", head)
+
+        # 根：列出目录项，呈现为普通目录列表，不暴露内核概念。
+        if not parts:
+            items = [{"name": n, "dir": True, "size": 0, "mtime": 0} for n in names]
+            return self._listing_html("/", items, head, show_parent=False)
+
+        entry = parts[0]
+        if entry not in names:
+            return self._error(404, "找不到 " + "/" + entry, head)
+        vol = mount.get(entry)
+        rel = "/".join(parts[1:])
+        display = "/" + entry + "/" + (rel + "/" if rel else "")
 
         try:
-            vol = srv.volume
-            if vol.is_dir(full):
+            # 卷根一定按目录处理，不依赖适配器对空路径的判定。
+            if not rel or vol.is_dir(rel):
                 if not trailing:
-                    loc = quote("/" + (rel + "/" if rel else ""), safe="/")
+                    loc = quote("/" + entry + "/" + (rel + "/" if rel else ""), safe="/")
                     self.send_response(301)
                     self.send_header("Location", loc)
                     self.send_header("Content-Length", "0")
                     self.end_headers()
                     return
-                index = full + "/index.html"
+                index = "index.html" if not rel else rel + "/index.html"
                 if vol.is_file(index):
-                    return self._file(index, head)
-                return self._listing(full, rel, head)
-            if vol.is_file(full):
-                return self._file(full, head)
-            return self._error(404, "找不到 " + ("/" + rel if rel else "/"), head)
+                    return self._file(vol, index, head)
+                return self._listing_html(display, vol.list(rel), head)
+            if vol.is_file(rel):
+                return self._file(vol, rel, head)
+            return self._error(404, "找不到 " + display.rstrip("/"), head)
         except PermissionError:
             return self._error(403, "没有权限读取该路径", head)
         except ValueError as e:
@@ -246,8 +266,7 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             return self._error(500, "读取文件失败", head)
 
-    def _file(self, rel, head):
-        vol = self.server.volume
+    def _file(self, vol, rel, head):
         ctype = _mime(rel.rsplit("/", 1)[-1])
         if head:
             size = vol.size(rel)
@@ -257,9 +276,8 @@ class Handler(BaseHTTPRequestHandler):
         self._headers(200, ctype, len(data))
         self.wfile.write(data)
 
-    def _listing(self, full, rel, head):
-        items = self.server.volume.list(full)
-        body = _listing_body(rel, items).encode("utf-8")
+    def _listing_html(self, display, items, head, show_parent=True):
+        body = _listing_body(display, items, show_parent).encode("utf-8")
         self._headers(200, "text/html; charset=utf-8", len(body))
         if not head:
             self.wfile.write(body)
@@ -283,8 +301,8 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, addr, handler, volume, logger):
-        self.volume = volume
+    def __init__(self, addr, handler, mount, logger):
+        self.mount = mount
         self.logger = logger
         self.hits = 0
         self.hit_lock = threading.Lock()
@@ -295,7 +313,6 @@ _boot_lock = threading.Lock()
 _lock = threading.RLock()
 _server = None
 _thread = None
-_volume = None
 _ctx = None
 _error = ""
 _started_at = 0.0
@@ -343,43 +360,12 @@ def _stop():
         th.join(timeout=2)
 
 
-def _volume_for(ctx):
-    if not ctx.mount.has(MOUNT):
-        names = "、".join(ctx.mount.names()) or "无"
-        raise RuntimeError(
-            f"没有名为 «{MOUNT}» 的挂载卷（现有：{names}）。"
-            "请到 设置 → 挂载卷 添加一个卷名为 home 的文件夹。"
-        )
-    vol = ctx.mount.get(MOUNT)
-    created = False
-    if not vol.exists(ROOT):
-        try:
-            vol.mkdir(ROOT)
-            created = True
-        except PermissionError as e:
-            raise RuntimeError(
-                f"无法创建 {MOUNT}/{ROOT}/：{e}。"
-                "请把 home 卷改为可写，或先在文件夹里手动建一个 htdocs/。"
-            ) from e
-    if not vol.is_dir(ROOT):
-        raise RuntimeError(f"{MOUNT}/{ROOT} 不是目录")
-    return vol, created
-
-
 def _boot(ctx):
     """启动静态服务；失败时记录 _error，不抛给加载器。"""
-    global _server, _thread, _volume, _error, _started_at, _port
+    global _server, _thread, _error, _started_at, _port
     with _boot_lock:
         if _running():
             return True, ""
-        try:
-            vol, created = _volume_for(ctx)
-        except Exception as e:
-            msg = str(e)
-            _set_error(msg)
-            ctx.log.error("httpd: " + msg)
-            return False, msg
-
         _stop()
         try:
             port = ctx.port.acquire(PORT)
@@ -389,7 +375,7 @@ def _boot(ctx):
             ctx.log.error("httpd: " + msg)
             return False, msg
         try:
-            srv = Server((HOST, port), Handler, vol, ctx.log)
+            srv = Server((HOST, port), Handler, ctx.mount, ctx.log)
         except OSError as e:
             ctx.port.release(port)
             msg = f"无法监听 {HOST}:{port}：{e}"
@@ -412,14 +398,16 @@ def _boot(ctx):
             daemon=True,
         )
         with _lock:
-            _server, _thread, _volume = srv, th, vol
+            _server, _thread = srv, th
             _port = port
             _started_at = time.time()
             _error = ""
         th.start()
-        if created:
-            ctx.log.info(f"httpd 已创建 {MOUNT}/{ROOT}/")
-        ctx.log.info(f"httpd 已启动 {_url(port)}，根目录 {MOUNT}/{ROOT}/")
+        try:
+            count = len(ctx.mount.names())
+        except Exception:
+            count = 0
+        ctx.log.info(f"httpd 已启动 {_url(port)}，根目录 /，{count} 个目录项")
         return True, ""
 
 
@@ -436,33 +424,20 @@ def _status(ctx):
         "url": _url(port),
         "host": HOST,
         "port": port,
-        "mount": MOUNT,
-        "root": f"{MOUNT}/{ROOT}",
+        "root": "/",
+        "entries": 0,
+        "hits": hits,
         "kernel": ctx.kernel,
         "version": VERSION,
         "started_at": _fmt_time(started_at),
-        "hits": hits,
-        "mounted": False,
-        "writable": None,
-        "root_exists": False,
-        "entries": 0,
         "error": error,
     }
     try:
-        out["mounted"] = bool(ctx.mount.has(MOUNT))
-        if out["mounted"]:
-            vol = ctx.mount.get(MOUNT)
-            out["writable"] = not bool(getattr(vol, "read_only", True))
-            out["root_exists"] = bool(vol.is_dir(ROOT))
-            if out["root_exists"]:
-                out["entries"] = len(vol.list(ROOT))
-        else:
-            out["ok"] = False
-            if not out["error"]:
-                out["error"] = f"没有名为 «{MOUNT}» 的挂载卷"
+        out["entries"] = len(ctx.mount.names())
     except Exception as e:
         out["ok"] = False
-        out["error"] = str(e)
+        if not out["error"]:
+            out["error"] = str(e)
     return out
 
 

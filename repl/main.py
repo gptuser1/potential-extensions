@@ -7,6 +7,14 @@
   * ctx 注入命名空间，可现场探索 kv / db / bus / store / http 等全部能力，
     相当于一个运行时控制台，写扩展时调试非常顺手。
 
+本次新增：
+  * run_file(path) / POST /run {path}：按「路径」读取源码并执行，复用同一
+    命名空间与同一套执行/回显逻辑。路径是一棵以 / 为根的目录树：首段是
+    根下的目录项，其余段是该项内的相对路径；未写目录项时用默认目录项。
+    用户视角里只有「路径」，目录项的选择留在内核边界，不暴露给用户。
+  * 帮助文本补上跨扩展服务调用示例（ctx.use(...)），与 AGENTS.md 的
+    跨扩展调用契约一致。
+
 稳定性：
   * 内核 watchdog 对 /eval 调用有默认 5s 超时，死循环会被注入 CallTimeout
     并停掉扩展。CallTimeout 继承 BaseException，下面只 except Exception，
@@ -25,19 +33,27 @@ from contextlib import redirect_stdout, redirect_stderr
 _ns = {"__name__": "__repl__"}
 _ctx = None
 
+# 未显式写目录项时的默认项。仅内部使用，不出现在帮助文本与前端文案里。
+DEFAULT_DIR = "home"
+
 
 def _setup_ns(ctx):
     global _ctx, _ns
     _ctx = ctx
     _ns["ctx"] = ctx
     _ns["help_repl"] = _help
+    _ns["run_file"] = run_file
 
 
 def _help():
     return (
         "REPL 速查：\n"
         "  ctx.kv / ctx.db / ctx.fs   —— 无需权限，直接可用\n"
-        "  ctx.mount                  —— 用户授权的挂载卷，如 ctx.mount.get('photos')\n"
+        "  run_file('scripts/demo.py') —— 按路径执行文件，变量保留在同一命名空间\n"
+        "  路径首段可指定根目录项，如 run_file('photos/a/b.py')\n"
+        "  r = ctx.use('matplotlib-plot.draw').draw(x='1 2 3', y='4 5 6')\n"
+        "      —— 跨扩展服务调用：在 repl 里画图，切到绘图扩展能看到\n"
+        "      （返回值含 base64 图，建议赋值给变量，别让它作为末行回显）\n"
         "  ctx.http / notify / task / port / store / bus / service —— 已授权\n"
         "  dir(ctx) 列出全部能力；ctx.list_services() 看注册的服务\n"
         "  末行写表达式会回显值；print() 的输出单独显示\n"
@@ -56,6 +72,74 @@ def _jsonable(v):
     if isinstance(v, dict):
         return {str(k): _jsonable(x) for k, x in list(v.items())[:200]}
     return repr(v)
+
+
+def _empty_error(error, started):
+    """读路径失败时，返回与 run() 同构的结果，前端可直接复用 render()。"""
+    return {
+        "ok": False,
+        "stdout": "",
+        "stderr": "",
+        "error": error,
+        "ms": round((time.perf_counter() - started) * 1000, 1),
+        "vars": sorted(k for k in _ns if not k.startswith("__")),
+    }
+
+
+def _resolve_source(path):
+    """把用户给的路径解析成 (源码, 目录项, 相对路径)。
+
+    路径空间与 httpd 一致：根目录下是目录项，首段命中目录项就作为该项，
+    否则落默认项；其余段是项内相对路径。绝对路径、.. 、控制字符的拦截
+    全部交给内核的卷适配器，这里不重复实现一遍防线。
+    """
+    if not isinstance(path, str) or not path.strip():
+        raise ValueError("路径不能为空")
+    if _ctx is None:
+        raise RuntimeError("REPL 尚未就绪")
+
+    p = path.strip().lstrip("/")
+    if not p:
+        raise ValueError("路径不能为空")
+    parts = p.split("/")
+
+    names = _ctx.mount.names()
+    if not names:
+        raise RuntimeError("还没有可用的目录，请先到设置里添加")
+    if parts[0] in names:
+        directory = parts[0]
+        rel = "/".join(parts[1:])
+    else:
+        directory = DEFAULT_DIR if DEFAULT_DIR in names else names[0]
+        rel = p
+    if not rel:
+        raise ValueError("路径指向目录，请给出具体的文件")
+
+    vol = _ctx.mount.get(directory)
+    try:
+        source = vol.read_text(rel)
+    except PermissionError as e:
+        raise PermissionError(f"无法读取路径 «{p}»：{e}") from e
+    except (OSError, ValueError) as e:
+        raise RuntimeError(f"无法读取路径 «{p}»：{type(e).__name__}: {e}") from e
+    return source, directory, rel
+
+
+def run_file(path):
+    """按路径执行文件中的 Python 源码，结果与 run() 同构。
+
+    直接复用持久命名空间：文件里定义的变量、函数、import，在后续 /eval
+    里继续可用。等价于把该文件内容粘贴进 REPL 执行。
+    """
+    started = time.perf_counter()
+    try:
+        source, _, _ = _resolve_source(path)
+    except Exception as e:
+        return _empty_error(type(e).__name__ + ": " + str(e), started)
+
+    d = run(source)
+    d["path"] = path
+    return d
 
 
 def run(code):
@@ -156,6 +240,7 @@ def reset():
     if _ctx is not None:
         _ns["ctx"] = _ctx
     _ns["help_repl"] = _help
+    _ns["run_file"] = run_file
     return {"ok": True, "cleared": keys, "vars": sorted(k for k in _ns if not k.startswith("__"))}
 
 
@@ -169,6 +254,7 @@ def state():
 def setup(ctx):
     _setup_ns(ctx)
     ctx.route.post("/eval", run)
+    ctx.route.post("/run", run_file)
     ctx.route.post("/reset", reset)
     ctx.route.get("/state", state)
-    ctx.log.info("REPL 就绪：POST /eval {code} / POST /reset / GET /state")
+    ctx.log.info("REPL 就绪：POST /eval {code} / POST /run {path} / POST /reset / GET /state")

@@ -50,6 +50,16 @@ App 从本仓库按需下载（只拉 `index.json` 里列出的文件），装�
 12. 结束前跑 §5 的自检脚本，必须输出 `OK`。
 13. 只声明真正用到的权限；权限只在加载时读一次，改了清单必须重载。
 
+### 跨扩展调用契约（以内核实现为准）
+
+- **注册**：`ctx.service.provide(name, {"method": callable, ...})`。同名重复注册直接报错，不静默覆盖。
+- **调用**：`ctx.use(name).method(...)`（等价 `ctx.service.use(name).method(...)`）。同步执行，直接拿到返回值；提供方抛异常会包成 `ServiceError` 传给调用方。
+- **发现**：`ctx.list_services()` 列出现有服务、提供方与方法。
+- **权限**：提供与调用都必须在 `permissions` 中声明 `service`；未声明时 `ctx.service` / `ctx.use` 会抛 `PermissionError`。
+- **分工**：`service` 要结果（请求—响应），`bus` 发通知（不等回执），`store` 留读模型（最近状态）。三者不互相替代，也不重复存同一份数据。
+- **`store` 边界**：只能写自己扩展 id 前缀的 key（如 `matplotlib-plot.last`），读不限；单值上限 256 KB，图片等大对象写进 `ctx.fs`（持久），store 里只放元数据与路径。
+- 代理不绑定对象，每次调用按名字现查；提供方重载后调用方手里的代理继续有效。
+
 ### NEVER
 
 - 不要改别的扩展目录，不要重命名已发布的 `id`。

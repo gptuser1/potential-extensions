@@ -8,11 +8,13 @@ https://github.com/gptuser1/potential-extensions
 
 ## 开发扩展
 
-面向 AI coding agent 的完整作业手顺：[**AGENTS.md**](AGENTS.md)。
+面向 AI coding agent 的作业手顺：[**AGENTS.md**](AGENTS.md)。
 
-它包含仓库约定、`manifest.json` 校验规则、`ctx` 速查、网页规范、发布检查清单和
-一段可直接运行的自检脚本。人类可读的完整版在
-[Potential 主仓库 docs/EXTENSIONS.md](https://github.com/gptuser1/potential/blob/main/docs/EXTENSIONS.md)。
+它只覆盖本仓库的工作契约（MUST/NEVER）、`index.json` 规则、开发验证流程、发布清单和
+一段可直接运行的自检脚本。`manifest.json` 字段、`ctx` 全部接口、网页规范与调试指南的
+唯一权威在
+[Potential 主仓库 docs/EXTENSIONS.md](https://github.com/gptuser1/potential/blob/main/docs/EXTENSIONS.md)，
+AGENTS.md 不再镜像，改内核接口时只需维护主仓一份。
 
 ## 目录约定
 

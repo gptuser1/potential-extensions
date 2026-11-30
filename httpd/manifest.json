@@ -1,0 +1,15 @@
+{
+  "id": "httpd",
+  "name": "本地静态服务",
+  "version": "1.0.0",
+  "entry": "main",
+  "type": "app",
+  "permissions": ["net", "storage"],
+  "web": "web/index.html",
+  "icon": "icon.svg",
+  "color": "#2E9E6B",
+  "description": "把 home 挂载卷的 htdocs/ 作为只读静态网站，通过 127.0.0.1:31080 访问",
+  "desktop": {
+    "group": "工具"
+  }
+}

@@ -232,6 +232,22 @@
       ]
     },
     {
+      "id": "httpd",
+      "name": "本地静态服务",
+      "version": "1.0.0",
+      "description": "把 home 挂载卷的 htdocs/ 作为只读静态网站，通过 127.0.0.1:31080 访问；支持目录浏览与 HEAD",
+      "color": "#2E9E6B",
+      "permissions": ["net", "storage"],
+      "type": "app",
+      "path": "httpd",
+      "files": [
+        "manifest.json",
+        "main.py",
+        "web/index.html",
+        "icon.svg"
+      ]
+    },
+    {
       "id": "matplotlib-plot",
       "name": "Matplotlib 绘图",
       "version": "1.0.1",

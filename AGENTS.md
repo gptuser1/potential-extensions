@@ -50,6 +50,25 @@ App 从本仓库按需下载（只拉 `index.json` 里列出的文件），装�
 12. 结束前跑 §5 的自检脚本，必须输出 `OK`。
 13. 只声明真正用到的权限；权限只在加载时读一次，改了清单必须重载。
 
+### 路径空间（以 ctx.vfs 为准）
+
+访问用户文件**统一走 `ctx.vfs`**，路径一律 `/` 开头的虚拟绝对路径：
+
+- `/` 恒为根目录；`ctx.vfs.list("/")` 返回根下的目录项，呈现为普通目录
+  （`{name, dir:true, ...}`），不带卷名之外的任何元数据。
+- `/home` 恒为目录；`/home/a.txt` 就是该目录下的文件。扩展不拆首段、
+  不枚举目录项、不设默认项，URL / 表单里的路径直接原样交给 `ctx.vfs`。
+- 接口与 `ctx.fs` 同构：`read_text/read_bytes/read_json/write_*/exists/is_file/
+  is_dir/size/list/walk`。差别只有路径空间：`ctx.fs` 收相对路径，`ctx.vfs`
+  收 `/` 开头路径；越界、`..`、控制字符由 `ctx.vfs` 统一裁定。
+- **不要直接用 `ctx.mount`**：它是内核的卷注册表，留给管理页面。扩展侧出现
+  `ctx.mount` / `names()` / `get()` 就等于把内核概念漏到了用户视角。
+- `ctx.fs` / `ctx.cache` / `ctx.kv` / `ctx.db` 是每个扩展自己的私有数据面，
+  **不在这棵树里**，互不可见，也不需要声明权限；别把它们挂进虚拟根。
+- 权限：用 `ctx.vfs` 需在 `permissions` 里声明 `storage`。
+- 异常：非法路径 / 根或目录项本身不可写 → `PermissionError`；目录项不存在时
+  查询类返回 `False`/`[]`/`0`，读写类抛 `FileNotFoundError`。
+
 ### 跨扩展调用契约（以内核实现为准）
 
 - **注册**：`ctx.service.provide(name, {"method": callable, ...})`。同名重复注册直接报错，不静默覆盖。

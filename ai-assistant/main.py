@@ -337,10 +337,16 @@ def _post_chat_stream(ctx, cfg, body, job):
         reasoning_parts = []        # 本轮思考分片
         tool_acc = {}               # index -> {"id","name","arguments_parts"}
 
-        for raw in resp.iter_lines(decode_unicode=True):
+        for raw in resp.iter_lines():
             if not raw:
                 continue
-            line = raw.strip()
+            # SSE 响应 Content-Type 常不带 charset：requests 的 decode_unicode=True
+            # 会退回 ISO-8859-1，把 UTF-8 中文解成 ç¨æ· 这种 mojibake。
+            # 这里直接拿 bytes 按 UTF-8 手动解码，避免依赖响应头。
+            if isinstance(raw, bytes):
+                line = raw.decode("utf-8", "replace").strip()
+            else:
+                line = raw.strip()
             if not line.startswith("data:"):
                 continue
             data = line[5:].strip()

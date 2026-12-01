@@ -1,7 +1,7 @@
 {
   "id": "repl",
   "name": "Python REPL",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "entry": "main",
   "permissions": [
     "net",

@@ -15,7 +15,7 @@
   * 需要 storage 权限；不声明多余权限，不 import 别的扩展。
 """
 
-_VERSION = "1.0.0"
+_VERSION = "1.1.0"
 
 
 def _ok(**kw):

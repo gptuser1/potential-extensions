@@ -50,6 +50,10 @@ button{cursor:pointer}
 .tools::-webkit-scrollbar{display:none}
 .tools button{flex:none;border:1px solid var(--line);border-radius:8px;background:var(--panel2);
   color:#C7D0DA;padding:6px 11px;font-size:12px}
+.tools button:disabled{opacity:.35;cursor:default}
+.note{display:none;padding:8px 14px;font-size:11.5px;color:var(--warn);
+  background:rgba(245,165,36,.07);border-bottom:1px solid var(--line)}
+.note.show{display:block}
 
 /* 文件列表 */
 #list{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch}
@@ -114,6 +118,7 @@ button{cursor:pointer}
   <button id="newpath">⌖ 新建路径</button>
 </div>
 
+<div class="note" id="rootNote">/ 是虚拟根节点，一级目录由挂载点自动生成，不能在此新建。请先进入一个挂载目录（如 /home）再操作。</div>
 <div id="errbar"></div>
 <div id="list"><div class="loading">加载中…</div></div>
 
@@ -188,6 +193,11 @@ async function load(path){
     cur = d.path; parent = d.parent;
     cwdEl.textContent = cur;
     $('#up').disabled = (parent == null);
+    // 根是虚拟节点：其下条目由挂载点自动生成，不能在 / 下新建/删除。
+    // 只有进入挂载目录后（cur 指向 /home 或更深）才开放创建类操作。
+    const atRoot = (cur === '/');
+    $('#rootNote').classList.toggle('show', atRoot);
+    ['newfile','newdir','upload','newpath'].forEach(id => { $('#' + id).disabled = atRoot; });
     renderEntries(d.entries || []);
   }catch(e){
     cwdEl.textContent = path;
@@ -198,26 +208,30 @@ async function load(path){
 
 function renderEntries(entries){
   if(!entries.length){ listEl.innerHTML = '<div class="empty">空目录</div>'; return; }
+  const atRoot = (cur === '/');
   const frag = document.createDocumentFragment();
   for(const it of entries){
     const full = join(cur, it.name);
     const row = document.createElement('div');
     row.className = 'row' + (it.dir ? ' directory' : '');
-    const sub = it.dir ? '目录' : fmtSize(it.size);
+    const sub = it.dir ? '挂载点（自动生成）' : fmtSize(it.size);
+    // 根目录条目是挂载点，vfs 禁止对卷本身重命名/删除，不显示这两个按钮。
+    const ops = atRoot
+      ? '<button data-act="openroot">进入</button>'
+      : ((it.dir ? '' : '<button data-act="read">打开</button>') +
+         '<button data-act="rename">改名</button>' +
+         '<button class="danger" data-act="del">删除</button>');
     row.innerHTML =
       '<span class="ico">' + (it.dir ? '📁' : '📄') + '</span>' +
       '<div class="meta"><div class="nm">' + esc(it.name) + '</div><div class="sub">' + esc(sub) + '</div></div>' +
-      '<div class="ops">' +
-        (it.dir ? '' : '<button data-act="read">打开</button>') +
-        '<button data-act="rename">改名</button>' +
-        '<button class="danger" data-act="del">删除</button>' +
-      '</div>';
+      '<div class="ops">' + ops + '</div>';
     row.onclick = e => {
       const b = e.target.closest('button');
       if(b){
         const act = b.dataset.act;
         e.stopPropagation();
         if(act === 'read') openEditor(full, it.name);
+        else if(act === 'openroot') load(full);
         else if(act === 'rename') openForm('重命名', '输入新路径（完整虚拟路径）', full, dst => doRename(full, dst));
         else if(act === 'del') doRemove(full, it.name);
         return;

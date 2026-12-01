@@ -323,6 +323,11 @@ getStatus();
 setInterval(() => {
   if (!document.hidden) getStatus();
 }, 4000);
+// 内核在“本页成为栈顶”时（点进扩展 / 右滑返回 / App 切回前台）都会调一次，
+// 补上 4 秒轮询在 WebView 后台被节流造成的旧值：请求次数等回到页面即为最新。
+window.__onShow = () => { getStatus(); };
+// 单页，没有下一级：不声明 next，左滑无动作。
+window.Shell && window.Shell.nav && window.Shell.nav.initRoot('httpd.index', null);
 </script>
 </body>
 </html>

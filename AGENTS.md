@@ -69,7 +69,17 @@ App 从本仓库按需下载（只拉 `index.json` 里列出的文件），装�
 - 异常：非法路径 / 根或目录项本身不可写 → `PermissionError`；目录项不存在时
   查询类返回 `False`/`[]`/`0`，读写类抛 `FileNotFoundError`。
 
-### 跨扩展调用契约（以内核实现为准）
+### 页面导航与刷新契约（内核注入 `Shell.nav`）
+
+内核会在每个扩展 HTML 的 `<head>` 后自动注入 `/shell/nav.js`、`/shell/gestures.js`，扩展不用自己引。
+
+- **一个栈**：`Shell.nav.push({id, url?, next?, onOpen?})` 进一层，`Shell.back()` / 右滑退一层；`Shell.nav.depth()`、`Shell.nav.current()` 可查。“上一级”就是栈里下面那条，扩展不用声明 `up`。
+- **多页**：入口页挂载时 `Shell.nav.initRoot('xxx.index', {id:'xxx.detail', url:'detail.html'})`；子页 `initRoot('xxx.detail', null)`。没有下一级就不声明 `next`，左滑自然无动作。
+- **方向**：右滑 = 返回上一级；左滑 = 进入下一级。手势只从屏幕左右边缘 28dp 起手，`__noSwipeNav = true` 可整页关断（游戏 / 横向滚动页）。
+- **跨扩展边界**：扩展不能把跳转指到别的扩展页面，只能回宿主桌面（由 `Shell.back()` 兜底）。
+- **刷新**：回到页面要更新数据，统一挂 `window.__onShow = () => {...}`（内核在进栈、右滑返回、从桌面点进、App 切回前台时都会调）。扩展原有的 `setInterval` 轮询继续保留，但 WebView 后台时会被节流，不能只靠它。
+- **不做下拉刷新**：需要手动刷新就加页内按钮，不接全局手势。
+
 
 - **注册**：`ctx.service.provide(name, {"method": callable, ...})`。同名重复注册直接报错，不静默覆盖。
 - **调用**：`ctx.use(name).method(...)`（等价 `ctx.service.use(name).method(...)`）。同步执行，直接拿到返回值；提供方抛异常会包成 `ServiceError` 传给调用方。

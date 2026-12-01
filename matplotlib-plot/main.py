@@ -1,21 +1,19 @@
 """matplotlib 绘图扩展 — 手机上把一组数字画成折线图。
 
-移植自 Chaquopy 官方 matplotlib example（plot.py）：用 Agg 后端在内存里画图，
-返回 PNG 字节。这里不返回原始 bytes（跨 WebView 不便），改成 base64 PNG，
-前端直接塞进 <img src="data:image/png;base64,..."> 显示。
+用 Agg 非交互后端在内存里出图，返回 base64 PNG（不返回原始 bytes，跨
+WebView 不便），前端塞进 <img src="data:image/png;base64,..."> 显示。依赖
+matplotlib 由 runtime pip 提供（见 manifest.json 的 deps）；库未安装时
+APP 会禁止启用，页面不会 import 失败。
 
-依赖 matplotlib 由 runtime pip 提供（见 manifest.json 的 deps）。本扩展本身
-不含任何第三方库代码——库未安装时 APP 会禁止启用，页面不会 import 失败。
-
-扩展间能力（本次新增）：
-  * service：别的扩展（如 repl）用 ctx.use("matplotlib-plot.draw").draw(...) 同步取回 PNG。
-  * store  ：写一份「最近一张」的读模型，只存元数据，不存图本体。
-  * bus    ：发布 matplotlib-plot.drawn，供其他扩展订阅通知。
-  * fs     ：图本体落在扩展私有持久目录，/latest 供本扩展页面读取。
+对外能力一览：
+  * service：ctx.use("matplotlib-plot.draw").draw(...) 同步取回 PNG。
+             ★ 对外契约（签名 / 返回 / 副作用 / 失败）见 SERVICE.md ★
+  * HTTP   ：POST /draw（同 draw 逻辑）、GET /latest、GET /version。
+  * store  ：matplotlib-plot.last 存「最近一张」元数据（不含图本体）。
+  * bus    ：发布 matplotlib-plot.drawn，payload {points, at}。
+  * fs     ：latest.png 落图本体。
 
 分工纪律：service 要结果、bus 发通知、store 留读模型、fs 放大对象。
-这样「在 repl 里画一张图、切到本扩展能看到」是同一套机制的直接结果，
-不需要 repl import 本扩展，也不需要在两边各存一份数据。
 """
 
 import base64

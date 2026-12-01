@@ -215,7 +215,7 @@
     {
       "id": "repl",
       "name": "Python REPL",
-      "version": "1.4.1",
+      "version": "1.4.0",
       "description": "手机上的 Python 交互解释器：变量跨输入保留，可按 / 开头的虚拟路径执行文件，通过跨扩展服务调用其他扩展，并把脚本执行能力作为 repl.run 服务对外提供",
       "color": "#3DDC84",
       "permissions": [

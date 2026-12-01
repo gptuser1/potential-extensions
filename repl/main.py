@@ -59,10 +59,8 @@
 """
 
 import ast
-import builtins
 import codeop
 import io
-import threading
 import time
 import traceback
 from contextlib import redirect_stdout, redirect_stderr
@@ -142,133 +140,6 @@ def run_file(path):
     return d
 
 
-# ---------------------------------------------------------------- vfs 路径桥
-# 脚本里写 open('/home/scripts/x.png','wb') 或 matplotlib/PIL 的 savefig，
-# 最终都落到内置 open()。但 /home/scripts 是 ctx.vfs 的虚拟路径（底层走 SAF
-# 授权树），真机文件系统里并不存在，原生 open 必然 FileNotFoundError。
-# 执行脚本期间临时把 builtins.open 换成桥接版：命中「/挂载卷名/...」的虚拟
-# 绝对路径就转给 ctx.vfs，其它路径一律透传给原生 open（库内部读字体/配置
-# 等真实文件不受影响）。用锁串行化，避免并发请求互相覆盖 hook。
-
-_open_hook_lock = threading.RLock()
-_real_open = builtins.open
-
-
-def _vfs_roots(ctx):
-    """当前挂载的顶层目录项名（如 home、data）。"""
-    try:
-        return {item["name"] for item in ctx.vfs.list("/") if item.get("dir")}
-    except Exception:
-        return set()
-
-
-class _VfsFile:
-    """内存文件对象：write 攒在内存，close 时一次性写回 ctx.vfs。"""
-
-    def __init__(self, ctx, vpath, mode, encoding=None):
-        self._ctx = ctx
-        self._vpath = vpath
-        self._mode = mode
-        self._encoding = encoding or "utf-8"
-        self._binary = "b" in mode
-        self._writable = any(c in mode for c in "wax+")
-        self._closed = False
-        data = b"" if self._binary else ""
-        if any(c in mode for c in "ra+"):
-            try:
-                data = (ctx.vfs.read_bytes(vpath) if self._binary
-                        else ctx.vfs.read_text(vpath, self._encoding))
-            except FileNotFoundError:
-                data = b"" if self._binary else ""
-        self._buf = io.BytesIO(data) if self._binary else io.StringIO(data)
-        if "a" in mode:
-            self._buf.seek(0, io.SEEK_END)
-
-    @property
-    def name(self):
-        return self._vpath
-
-    @property
-    def mode(self):
-        return self._mode
-
-    def write(self, s):
-        return self._buf.write(s)
-
-    def writelines(self, lines):
-        return self._buf.writelines(lines)
-
-    def read(self, *a):
-        return self._buf.read(*a)
-
-    def readline(self, *a):
-        return self._buf.readline(*a)
-
-    def readlines(self, *a):
-        return self._buf.readlines(*a)
-
-    def seek(self, *a):
-        return self._buf.seek(*a)
-
-    def tell(self):
-        return self._buf.tell()
-
-    def truncate(self, *a):
-        return self._buf.truncate(*a)
-
-    def flush(self):
-        pass
-
-    def close(self):
-        if self._closed:
-            return
-        self._closed = True
-        if self._writable:
-            data = self._buf.getvalue()
-            if self._binary:
-                self._ctx.vfs.write_bytes(self._vpath, data)
-            else:
-                self._ctx.vfs.write_text(self._vpath, data, self._encoding)
-        self._buf.close()
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *a):
-        self.close()
-        return False
-
-    def __iter__(self):
-        return iter(self._buf)
-
-    def __getattr__(self, name):
-        return getattr(self._buf, name)
-
-
-def _make_open(ctx, roots):
-    """造一个只拦截 vfs 虚拟路径的 open；非虚拟路径原样透传。"""
-    if not roots:
-        return _real_open
-
-    def _open(file, mode="r", *args, **kwargs):
-        p = file
-        if isinstance(p, bytes):
-            try:
-                p = p.decode("utf-8")
-            except Exception:
-                return _real_open(file, mode, *args, **kwargs)
-        if isinstance(p, str) and p.startswith("/"):
-            first = p[1:].split("/", 1)[0]
-            if first in roots:
-                enc = kwargs.get("encoding")
-                if enc is None and len(args) >= 2:
-                    enc = args[1]
-                return _VfsFile(ctx, p, mode, enc)
-        return _real_open(file, mode, *args, **kwargs)
-
-    return _open
-
-
 def run(code):
     """执行一段 Python，返回结构化结果给前端。"""
     if not isinstance(code, str) or not code.strip():
@@ -311,25 +182,18 @@ def run(code):
         body = tree.body
         last = body[-1] if body else None
 
-        # 执行期间把 open 桥接到 vfs：脚本里 savefig/open 写 /<卷名>/... 虚拟路径时
-        # 落到共享卷，而不是真机上不存在的绝对路径。锁内安装，结束必恢复。
-        with _open_hook_lock:
-            builtins.open = _make_open(_ctx, _vfs_roots(_ctx))
-            try:
-                if isinstance(last, ast.Expr):
-                    # 前面的语句先 exec，末行表达式单独 eval 回显
-                    head = ast.Module(body=body[:-1], type_ignores=[])
-                    expr = ast.Expression(body=last.value)
-                    with redirect_stdout(out), redirect_stderr(err):
-                        if head.body:
-                            exec(compile(head, "<repl>", "exec"), _ns)
-                        value = eval(compile(expr, "<repl>", "eval"), _ns)
-                    showed = value is not None
-                else:
-                    with redirect_stdout(out), redirect_stderr(err):
-                        exec(compile(tree, "<repl>", "exec"), _ns)
-            finally:
-                builtins.open = _real_open
+        if isinstance(last, ast.Expr):
+            # 前面的语句先 exec，末行表达式单独 eval 回显
+            head = ast.Module(body=body[:-1], type_ignores=[])
+            expr = ast.Expression(body=last.value)
+            with redirect_stdout(out), redirect_stderr(err):
+                if head.body:
+                    exec(compile(head, "<repl>", "exec"), _ns)
+                value = eval(compile(expr, "<repl>", "eval"), _ns)
+            showed = value is not None
+        else:
+            with redirect_stdout(out), redirect_stderr(err):
+                exec(compile(tree, "<repl>", "exec"), _ns)
     except SystemExit as e:
         # exit()/quit()/sys.exit() 抛 SystemExit（BaseException 子类）。
         # 不接住会打断内核这次 HTTP 派发，前端看到 "Failed to fetch"。

@@ -3,13 +3,13 @@
 职责边界（重要）：
 - AI 侧只暴露两个工具：read_doc（按需读内置文档）、write_file（把生成的脚本
   落盘到 vfs 共享卷 /home/scripts/）。**没有 run_script 工具**——执行权不在 AI。
-- 脚本生成后展示在扩展页，由用户自己决定是否执行；点「执行」才走 /api/run，
+- 脚本生成后展示在扩展页，由用户自己决定是否执行；点「执行」才走 run 路由，
   由后端调 repl.run service 跑 vfs 里的脚本。执行不经过 LLM。
 
 依赖内核能力：ctx.net(http)/ctx.storage(vfs)/ctx.service(use repl.run)/ctx.route/ctx.kv。
 配置（base_url/api_key/model/mode/...）不存在伪造的 manifest settings 里，
-而是由用户在扩展网页的设置面板填写，经 /api/config 落进 ctx.kv（本扩展私有），
-_conf 统一从 ctx.kv 读。
+而是由用户在扩展网页的设置面板填写，经 config 路由落进 ctx.kv（本扩展私有），
+_conf 统一从 ctx.kv 读。扩展路由统一不带 /api 前缀——内核分发时已剥离。
 """
 
 import os
@@ -404,11 +404,13 @@ def setup(ctx):
         cfg = _save_config(ctx, data)
         return {"ok": True, "config": cfg}
 
-    ctx.route.post("/api/chat", chat)
-    ctx.route.get("/api/chat/{job_id}", chat_poll)
-    ctx.route.get("/api/scripts", scripts)
-    ctx.route.post("/api/run", run)
-    ctx.route.get("/api/config", config_get)
-    ctx.route.post("/api/config", config_set)
+    # 路由不带 /api 前缀：内核分发 /ext/<id>/api/xxx 时已剥掉 api，
+    # 拿 /xxx 来匹配。写成 /api/xxx 会永远匹配不上（404 没有注册）。
+    ctx.route.post("/chat", chat)
+    ctx.route.get("/chat/{job_id}", chat_poll)
+    ctx.route.get("/scripts", scripts)
+    ctx.route.post("/run", run)
+    ctx.route.get("/config", config_get)
+    ctx.route.post("/config", config_set)
 
     _log(ctx, "ai-assistant setup done")

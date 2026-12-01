@@ -1,5 +1,5 @@
 {
-  "id": "remote-demo",
+  "id": "example-remote-demo",
   "name": "远端示例",
   "version": "1.0.0",
   "entry": "main",

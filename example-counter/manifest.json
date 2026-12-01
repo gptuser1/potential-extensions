@@ -1,5 +1,5 @@
 {
-  "id": "counter",
+  "id": "example-counter",
   "name": "计数器",
   "version": "1.0.0",
   "entry": "main",

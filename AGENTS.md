@@ -46,7 +46,7 @@ App 从本仓库按需下载（只拉 `index.json` 里列出的文件），装�
 8. 不 `import` 别的扩展。跨扩展通信用 `ctx.store` / `ctx.bus` / `ctx.service`。
 9. 不把长任务放进 `setup()` 或同步 HTTP handler。单次扩展调用上限 **5 秒**（看门狗）。
 10. 页面请求自己的 API 一律用相对路径：`fetch('api/...')`。
-11. 新扩展复制 `remote-demo/` 的结构，但必须换掉 `id`、`name`、`version`、文案和图标。
+11. 新扩展复制 `example-remote-demo/` 的结构，但必须换掉 `id`、`name`、`version`、文案和图标。
 12. 结束前跑 §5 的自检脚本，必须输出 `OK`。
 13. 只声明真正用到的权限；权限只在加载时读一次，改了清单必须重载。
 
@@ -124,14 +124,14 @@ README.md                  仓库说明
   "updated": "2026-11-30",
   "extensions": [
     {
-      "id": "remote-demo",
+      "id": "example-remote-demo",
       "name": "远端示例",
       "version": "1.0.0",
       "description": "一句话说明",
       "color": "#7C5CFF",
       "permissions": [],
       "deps": ["matplotlib"],
-      "path": "remote-demo",
+      "path": "example-remote-demo",
       "files": ["manifest.json", "main.py", "web/index.html", "icon.svg"]
     }
   ]
@@ -149,7 +149,7 @@ README.md                  仓库说明
 
 ### 3.1 写一个新扩展
 
-1. 复制 `remote-demo/` 为 `<id>/`，改掉 id、名称、版本、文案、图标。
+1. 复制 `example-remote-demo/` 为 `<id>/`，改掉 id、名称、版本、文案、图标。
 2. 按 EXTENSIONS.md §1 的最小示例实现 `setup(ctx)` 与页面。
 3. 带界面的扩展记得 `manifest.json` 写 `web`，页面资源用相对路径。
 
@@ -240,7 +240,7 @@ PY
 
 ## 6. 参考
 
-- 示例扩展：[`remote-demo/`](remote-demo/)（路由、KV、页面、卡片、SVG 图标）
+- 示例扩展：[`example-remote-demo/`](example-remote-demo/)（路由、KV、页面、卡片、SVG 图标）
 - 示例主题包：[`theme-midnight/`](theme-midnight/)（type=theme + theme.css）
 - 人类完整指南（manifest / ctx 接口 / 网页 / 调试 / 发布的唯一权威）：
   [Potential docs/EXTENSIONS.md](https://github.com/gptuser1/potential/blob/main/docs/EXTENSIONS.md)

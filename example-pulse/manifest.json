@@ -1,5 +1,5 @@
 {
-  "id": "pulse",
+  "id": "example-pulse",
   "name": "脉冲",
   "version": "1.0.0",
   "entry": "main",

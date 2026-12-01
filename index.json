@@ -4,13 +4,13 @@
   "updated": "2026-12-01",
   "extensions": [
     {
-      "id": "remote-demo",
+      "id": "example-remote-demo",
       "name": "远端示例",
       "version": "1.0.0",
       "description": "从远端仓库按需下载的示例扩展：页面、图标、计数与桌面卡片",
       "color": "#7C5CFF",
       "permissions": [],
-      "path": "remote-demo",
+      "path": "example-remote-demo",
       "files": [
         "manifest.json",
         "main.py",
@@ -41,7 +41,7 @@
       ]
     },
     {
-      "id": "counter",
+      "id": "example-counter",
       "name": "计数器",
       "version": "1.0.0",
       "description": "订阅 demo.*，每收到一个事件就把总数 +1；能读到脉冲写下的最近一次",
@@ -51,7 +51,7 @@
         "store",
         "service"
       ],
-      "path": "counter",
+      "path": "example-counter",
       "files": [
         "manifest.json",
         "main.py",
@@ -59,7 +59,7 @@
       ]
     },
     {
-      "id": "lab",
+      "id": "example-lab",
       "name": "能力实验室",
       "version": "1.0.0",
       "description": "逐项验证 B3 的能力面：kv / fs / db / http / notify / task / port",
@@ -70,7 +70,7 @@
         "task",
         "port"
       ],
-      "path": "lab",
+      "path": "example-lab",
       "files": [
         "manifest.json",
         "main.py",
@@ -127,7 +127,7 @@
       ]
     },
     {
-      "id": "pulse",
+      "id": "example-pulse",
       "name": "脉冲",
       "version": "1.0.0",
       "description": "每按一次往总线发一个 demo.tick，演示跨扩展事件与共享存储",
@@ -137,7 +137,7 @@
         "store",
         "service"
       ],
-      "path": "pulse",
+      "path": "example-pulse",
       "files": [
         "manifest.json",
         "main.py",

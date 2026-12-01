@@ -396,8 +396,11 @@ def setup(ctx):
     def config_get():
         return {"ok": True, "config": _public_config(ctx)}
 
-    def config_set(body=None):
-        data = body if isinstance(body, dict) else {}
+    def config_set(req):
+        # 参数必须叫 req/request：主仓 routes.call 会把「名为 body 的 handler 参数」
+        # 理解成「从 JSON 里取 body 字段」。前端提交的是平铺字段，没有 body 键，
+        # 若写成 def config_set(body=None) 参数会是 None，配置静默不保存却返回 ok。
+        data = req.body if isinstance(req.body, dict) else {}
         cfg = _save_config(ctx, data)
         return {"ok": True, "config": cfg}
 

@@ -128,8 +128,7 @@ button{cursor:pointer}
     <div class="head"><b id="editTitle">编辑</b><button id="editClose">关闭</button></div>
     <div class="body"><textarea id="editor" spellcheck="false" placeholder="文本内容…"></textarea></div>
     <div class="foot">
-      <button class="btn" id="editSave" style="display:none">保存</button>
-      <button class="btn pri" id="editDownload">下载</button>
+      <button class="btn pri" id="editSave" style="display:none">保存</button>
     </div>
   </div>
 </div>
@@ -262,14 +261,6 @@ $('#editSave').onclick = async () => {
   try{ await api('api/write', {path: path, text: $('#editor').value}); toast('已保存'); }
   catch(e){ toast('保存失败：'+e.message, true); }
 };
-$('#editDownload').onclick = () => {
-  const text = $('#editor').value;
-  const name = ($('#editTitle').textContent || 'file.txt').split('/').pop();
-  const blob = new Blob([text], {type:'text/plain;charset=utf-8'});
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
-  a.click(); setTimeout(()=>URL.revokeObjectURL(a.href), 1000);
-};
-
 // ---- 通用输入弹窗 ----
 let formAction = null;
 function openForm(title, hint, value, action){

@@ -301,13 +301,15 @@ def _run_agent(ctx, job, user_text, history):
 def setup(ctx):
     state = {"history": []}
 
-    @ctx.route.post("/api/chat")
-    def chat(body):
-        text = (body or {}).get("text", "").strip()
+    # 路由用仓库约定：ctx.route.post/get(path, handler) 普通注册，非装饰器。
+    # handler 入参按名映射——POST body 的 JSON 字段 / 路径参数（{name} 花括号）。
+
+    def chat(text="", mode=None):
+        text = (text or "").strip()
         if not text:
             return {"ok": False, "error": "empty text"}
         # 前端可由下拉临时指定模式（chat/work），缺省用设置项默认值
-        mode_override = (body or {}).get("mode")
+        mode_override = mode or None
         job_id = uuid.uuid4().hex
         job = {"state": "running", "mode_override": mode_override}
         _jobs[job_id] = job
@@ -315,7 +317,6 @@ def setup(ctx):
         threading.Thread(target=_run_agent, args=(ctx, job, text, hist), daemon=True).start()
         return {"ok": True, "job_id": job_id}
 
-    @ctx.route.get("/api/chat/<job_id>")
     def chat_poll(job_id):
         job = _jobs.get(job_id)
         if not job:
@@ -328,7 +329,6 @@ def setup(ctx):
             return {"ok": True, "state": "error", "error": job.get("error", "")}
         return {"ok": True, "state": "running"}
 
-    @ctx.route.get("/api/scripts")
     def scripts():
         try:
             names = [n for n in ctx.vfs.listdir(SCRIPT_DIR) if n.endswith(".py")]
@@ -337,9 +337,7 @@ def setup(ctx):
         return {"ok": True, "scripts": names, "dir": SCRIPT_DIR}
 
     # 执行权在用户：前端点「执行」才调，AI 不参与
-    @ctx.route.post("/api/run")
-    def run(body):
-        name = (body or {}).get("name", "")
+    def run(name=""):
         if not name or ".." in name or "/" in name:
             return {"ok": False, "error": "bad name"}
         vpath = "%s/%s" % (SCRIPT_DIR, name)
@@ -352,5 +350,10 @@ def setup(ctx):
         except Exception as e:
             return {"ok": False, "error": str(e)}
         return {"ok": True, "result": res}
+
+    ctx.route.post("/api/chat", chat)
+    ctx.route.get("/api/chat/{job_id}", chat_poll)
+    ctx.route.get("/api/scripts", scripts)
+    ctx.route.post("/api/run", run)
 
     _log(ctx, "ai-assistant setup done")

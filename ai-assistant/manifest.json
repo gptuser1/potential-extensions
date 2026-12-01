@@ -1,7 +1,7 @@
 {
   "id": "ai-assistant",
   "name": "AI 助手",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "entry": "main",
   "type": "app",
   "description": "AI 助手：聊天模式自由对话，工作模式按结构化契约生成 Python 脚本落盘 vfs，由用户选择是否交 repl 执行",

@@ -244,45 +244,17 @@ python3 tools/gen_service_docs.py --check    # CI/发布前校验：与注释不
 
 ## 5. 自检（必须通过）
 
+自检逻辑收敛在 [`tools/selftest.py`](tools/selftest.py)（单一事实源，勿在本文档内联副本）。
 在仓库根目录运行：
 
 ```bash
-python3 - <<'PY'
-import json, re, sys, py_compile
-from pathlib import Path
-
-root = Path('.')
-id_re = re.compile(r'^[a-z0-9][a-z0-9-]{0,62}$')
-idx = json.loads((root / 'index.json').read_text(encoding='utf-8'))
-seen = set()
-
-for e in idx['extensions']:
-    eid, path = e['id'], e.get('path', e['id'])
-    assert id_re.match(eid), f'bad id: {eid}'
-    assert eid not in seen, f'duplicate id: {eid}'
-    seen.add(eid)
-    d = root / path
-    assert d.is_dir(), f'missing dir: {d}'
-    man = json.loads((d / 'manifest.json').read_text(encoding='utf-8'))
-    assert man['id'] == eid, f'{eid}: manifest id mismatch'
-    assert man['version'] == e['version'], f'{eid}: version mismatch'
-    files = e.get('files') or []
-    assert 'manifest.json' in files, f'{eid}: files must include manifest.json'
-    for rel in files:
-        assert (d / rel).is_file(), f'{eid}: missing file {rel}'
-    for key in ('web', 'icon'):
-        rel = (man.get(key) or '').lstrip('/')
-        if rel:
-            assert rel in files, f'{eid}: {key} not listed in files: {rel}'
-    for py in d.rglob('*.py'):
-        py_compile.compile(str(py), doraise=True)
-
-print(f'OK: {len(idx["extensions"])} extensions')
-PY
-
-# 再跑接口文档一致性校验（有 service-api 围栏块时生效）：
-python3 tools/gen_service_docs.py --check
+python3 tools/selftest.py
 ```
+
+它依次校验：index/manifest 的 id 与版本一致、`files` 齐全、web/icon 已登记、
+所有 `.py` 可编译；最后调用 `gen_service_docs.py --check` 校验接口文档与
+`main.py` 注释一致。任一项失败即退出码非 0，禁止发布；接口文档不一致时脚本会
+提示先跑 `python3 tools/gen_service_docs.py` 重新生成再提交。
 
 ---
 

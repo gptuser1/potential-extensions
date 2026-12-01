@@ -34,10 +34,58 @@ def _log(ctx, msg):
 def _conf(ctx):
     g = ctx.settings.get
     return {
-        "base_url": (g("base_url") or "https://api.openai.com/v1").rstrip("/"),
+        "base_url": (g("base_url") or "https://api.siliconflow.cn/v1").rstrip("/"),
         "api_key": g("api_key") or "",
-        "model": g("model") or "gpt-4o-mini",
+        "model": g("model") or "Qwen/Qwen3-8B",
+        # 思考开关：硅基流动对 Qwen3 等混合推理模型用 enable_thinking 控制。
+        # 默认开，要关必须显式传 false，故始终带上该字段。
+        "enable_thinking": (str(g("enable_thinking") or "false").lower()
+                            in ("1", "true", "yes", "on")),
+        # 运行模式：chat=自由对话（自然语言+正则抓代码块）；work=动作协议
+        # （最终响应强制 json_schema，出 {message, scripts[]}，前端不靠正则）。
+        "mode": (str(g("mode") or "work").lower().strip() or "work"),
+        # 工具结构化输出：strict=true 时服务端按 schema 强约束 tool 参数，
+        # 补小模型漏字段/类型飘的短板。个别模型/网关不支持 strict 会返回 400，
+        # 此时到设置页关掉即可（走非 strict 的宽松模式）。
+        # work 模式下强制 strict（动作协议离不开结构化参数），chat 模式跟随设置。
+        "strict_tools": (_mode_is_work(g) or
+                         str(g("strict_tools") or "true").lower()
+                         not in ("0", "false", "no", "off")),
+        # 是否对最终响应注入 response_format(json_schema)。仅 work 模式开启。
+        "use_schema": _mode_is_work(g),
     }
+
+
+def _mode_is_work(g):
+    """读取 mode 设置，默认 work。抽成函数便于 _conf 内派生其它开关。"""
+    try:
+        return str(g("mode") or "work").lower().strip() != "chat"
+    except Exception:
+        return True
+
+
+# 工作模式最终响应的结构化契约：模型不再吐自由文本+```py 代码块，
+# 而是直接产出 {message, scripts[]}，前端按字段渲染脚本卡片，去掉正则环节。
+RESPONSE_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "message": {"type": "string", "description": "给用户的一句简短说明"},
+        "scripts": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "name": {"type": "string", "description": "脚本文件名，如 plot_y_x2.py"},
+                    "content": {"type": "string", "description": "完整 Python 源码"},
+                },
+                "required": ["name", "content"],
+            },
+        },
+    },
+    "required": ["message", "scripts"],
+}
 
 
 # ---------------------------------------------------------------- 工具实现
@@ -77,57 +125,98 @@ def _tool_write_file(ctx, args):
     return {"ok": True, "path": vpath, "bytes": len(content.encode("utf-8"))}
 
 
-TOOLS = [
-    {
-        "type": "function",
-        "function": {
-            "name": "read_doc",
-            "description": "读取 ai-assistant 内置文档。path 用 repl-env.md 查执行环境与用法；用 services.md 查全仓跨扩展服务契约（签名/参数/返回）。写脚本前不确定环境、或要调别的扩展时调用；普通寒暄不要调。",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "path": {"type": "string", "description": "doc/ 下的相对路径，如 repl-env.md；先看 INDEX.md"},
-                    "offset": {"type": "integer", "description": "起始行，默认 0"},
-                    "limit": {"type": "integer", "description": "读取行数，默认 400"}
-                },
-                "required": ["path"]
+def _build_tools(strict):
+    """构造 tools 定义。strict=True 时按结构化输出子集改写 schema：
+    每个 object 需 additionalProperties=false，且所有字段都进 required
+    （可选字段用 ``["type", "null"]`` 表达），并在 function 上带 strict 标志。"""
+    if strict:
+        read_params = {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "path": {"type": "string", "description": "doc/ 下的相对路径，如 repl-env.md；先看 INDEX.md"},
+                "offset": {"type": ["integer", "null"], "description": "起始行，默认 0"},
+                "limit": {"type": ["integer", "null"], "description": "读取行数，默认 400"},
+            },
+            "required": ["path", "offset", "limit"],
+        }
+        write_params = {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "name": {"type": "string", "description": "脚本文件名，如 plot_y_x2.py"},
+                "content": {"type": "string", "description": "完整 Python 源码"},
+            },
+            "required": ["name", "content"],
+        }
+    else:
+        read_params = {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "doc/ 下的相对路径，如 repl-env.md；先看 INDEX.md"},
+                "offset": {"type": "integer", "description": "起始行，默认 0"},
+                "limit": {"type": "integer", "description": "读取行数，默认 400"},
+            },
+            "required": ["path"],
+        }
+        write_params = {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "脚本文件名，如 plot_y_x2.py"},
+                "content": {"type": "string", "description": "完整 Python 源码"},
+            },
+            "required": ["name", "content"],
+        }
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": "read_doc",
+                "description": "读取 ai-assistant 内置文档。path 用 repl-env.md 查执行环境与用法；用 services.md 查全仓跨扩展服务契约（签名/参数/返回）。写脚本前不确定环境、或要调别的扩展时调用；普通寒暄不要调。",
+                "parameters": read_params,
+                **({"strict": True} if strict else {}),
             },
         },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "write_file",
-            "description": "把生成的 Python 脚本落盘到 vfs 共享卷 /home/scripts/。写完告诉用户去扩展页点执行即可，不要自己执行。",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "name": {"type": "string", "description": "脚本文件名，如 plot_y_x2.py"},
-                    "content": {"type": "string", "description": "完整 Python 源码"}
-                },
-                "required": ["name", "content"]
+        {
+            "type": "function",
+            "function": {
+                "name": "write_file",
+                "description": "把生成的 Python 脚本落盘到 vfs 共享卷 /home/scripts/。写完告诉用户去扩展页点执行即可，不要自己执行。",
+                "parameters": write_params,
+                **({"strict": True} if strict else {}),
             },
         },
-    },
-]
+    ]
 
 
-def _system_prompt():
+def _system_prompt(use_schema):
     try:
         with open(os.path.join(DOC_DIR, "INDEX.md"), "r", encoding="utf-8") as f:
             index = f.read()
     except Exception:
         index = "(INDEX 缺失)"
-    return (
-        "你是 Potential 上的 AI 助手。你通过生成 Python 脚本帮用户完成任务。\n"
-        "规则：\n"
+    common = (
         "1. 需要环境/用法信息时先调 read_doc 查文档，别凭记忆写。\n"
         "2. 用 write_file 把脚本写到 /home/scripts/，命名贴合需求。\n"
-        "3. 你【不能】执行脚本。写完脚本后用自然语言告诉用户：脚本已生成，"
+        "3. 你【不能】执行脚本。写完脚本后告诉用户：脚本已生成，"
         "请在扩展页查看并点击「执行」。\n"
-        "4. 脚本要自包含：matplotlib 用 Agg 后端，产物 savefig 到 /home/scripts/。\n\n"
-        "# 文档索引\n" + index
+        "4. 脚本要自包含：matplotlib 用 Agg 后端，产物 savefig 到 /home/scripts/。\n"
     )
+    if use_schema:
+        # 工作模式：出口是结构化 JSON，不写自由文本、不裹 ```py 代码块。
+        head = (
+            "你是 Potential 上的 AI 助手（工作模式）。你通过生成 Python 脚本帮用户完成任务。\n"
+            "最终响应必须是符合 response_format 的 JSON 对象：message 写一句简短说明，"
+            "scripts 数组放生成的脚本（每项含 name、content）；无需脚本时 scripts 为空数组。\n"
+            "不要把脚本塞进 message，也不要用 ```py 代码块包裹。\n"
+        )
+    else:
+        # 聊天模式：自由对话，脚本用 ```py 代码块给出，前端用正则兜底。
+        head = (
+            "你是 Potential 上的 AI 助手（聊天模式）。可以正常对话、解释，也可以在需要时生成脚本。\n"
+            "需要生成脚本时，用 ```py ... ``` 代码块给出完整源码；脚本会由 write_file 落盘。\n"
+        )
+    return head + "规则：\n" + common + "\n# 文档索引\n" + index
 
 
 # ---------------------------------------------------------------- agent loop
@@ -135,19 +224,42 @@ def _run_agent(ctx, job, user_text, history):
     """在后台线程跑。job 是 _jobs[job_id]，实时写回状态供前端轮询。"""
     try:
         cfg = _conf(ctx)
+        # 前端下拉指定的模式优先，覆盖设置项默认
+        mode_override = job.get("mode_override")
+        if mode_override in ("chat", "work"):
+            cfg["mode"] = mode_override
+            cfg["use_schema"] = (mode_override == "work")
+            if mode_override == "work":
+                cfg["strict_tools"] = True
         if not cfg["api_key"]:
             job.update(state="error", error="未配置 API Key，请到设置页填写")
             return
-        messages = [{"role": "system", "content": _system_prompt()}]
+        messages = [{"role": "system", "content": _system_prompt(cfg["use_schema"])}]
         messages += history
         messages.append({"role": "user", "content": user_text})
 
+        # 工作模式：最终响应强制结构化契约。每一轮都带上不影响——
+        # 中间轮模型在调 tool，不会产出 content；只在收尾轮按 schema 出 JSON。
+        payload_extra = {}
+        if cfg["use_schema"]:
+            payload_extra["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {"name": "assistant_response",
+                                "strict": True,
+                                "schema": RESPONSE_SCHEMA},
+            }
+
         for _turn in range(MAX_TURNS):
+            body = {"model": cfg["model"], "messages": messages,
+                    "tools": _build_tools(cfg["strict_tools"]),
+                    "tool_choice": "auto", "temperature": 0.2,
+                    "stream": False,                            # 关闭流式输出
+                    "enable_thinking": cfg["enable_thinking"]}  # 思考开/关
+            body.update(payload_extra)
             resp = requests.post(
                 cfg["base_url"] + "/chat/completions",
                 headers={"Authorization": "Bearer " + cfg["api_key"]},
-                json={"model": cfg["model"], "messages": messages,
-                      "tools": TOOLS, "tool_choice": "auto", "temperature": 0.2},
+                json=body,
                 timeout=30,
             )
             if resp.status_code != 200:
@@ -158,6 +270,7 @@ def _run_agent(ctx, job, user_text, history):
             calls = msg.get("tool_calls") or []
             if not calls:
                 job.update(state="done", reply=msg.get("content") or "",
+                           mode=("work" if cfg["use_schema"] else "chat"),
                            history=messages[1:])  # 去掉 system，存起来做多轮
                 return
             for c in calls:
@@ -193,8 +306,10 @@ def setup(ctx):
         text = (body or {}).get("text", "").strip()
         if not text:
             return {"ok": False, "error": "empty text"}
+        # 前端可由下拉临时指定模式（chat/work），缺省用设置项默认值
+        mode_override = (body or {}).get("mode")
         job_id = uuid.uuid4().hex
-        job = {"state": "running"}
+        job = {"state": "running", "mode_override": mode_override}
         _jobs[job_id] = job
         hist = list(state["history"])
         threading.Thread(target=_run_agent, args=(ctx, job, text, hist), daemon=True).start()
@@ -207,7 +322,8 @@ def setup(ctx):
             return {"ok": False, "error": "no such job"}
         if job.get("state") == "done":
             state["history"] = job.get("history", [])
-            return {"ok": True, "state": "done", "reply": job.get("reply", "")}
+            return {"ok": True, "state": "done", "reply": job.get("reply", ""),
+                    "mode": job.get("mode", "chat")}
         if job.get("state") == "error":
             return {"ok": True, "state": "error", "error": job.get("error", "")}
         return {"ok": True, "state": "running"}

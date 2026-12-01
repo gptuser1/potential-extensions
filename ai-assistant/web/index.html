@@ -18,6 +18,7 @@
   .script .err{color:#ff8f8f}
   #bar{position:sticky;bottom:0;display:flex;gap:8px;padding:10px 0;background:var(--bg)}
   #in{flex:1;background:var(--card);color:var(--fg);border:1px solid #333;border-radius:10px;padding:10px}
+  #mode{background:var(--card);color:var(--fg);border:1px solid #333;border-radius:10px;padding:0 8px;font-size:13px}
   #send{background:var(--ac);color:#fff;border:0;border-radius:10px;padding:0 16px}
   .hint{color:var(--mut);font-size:12px}
 </style>
@@ -25,6 +26,10 @@
 <body>
 <div id="log"><p class="hint">说需求，如「画一下 y=x²」。助手会生成脚本，你决定要不要执行。</p></div>
 <div id="bar">
+  <select id="mode" title="运行模式">
+    <option value="work" selected>工作模式</option>
+    <option value="chat">聊天模式</option>
+  </select>
   <input id="in" placeholder="输入需求…（新对话自动开始）">
   <button id="send">发送</button>
 </div>
@@ -40,21 +45,35 @@ function add(role, html){
   return d;
 }
 
-// 从助手回复里抽出 ```py ... ``` 代码块，渲染成可执行的脚本卡片
-function renderScripts(text){
+// 构造一张脚本卡片
+function scriptCard(name, code){
+  const card = document.createElement('div');
+  card.className = 'script';
+  card.innerHTML = '<div class="hint">待执行脚本 · ' + name + '</div>' +
+    '<pre></pre><button>执行</button><div class="out"></div>';
+  card.querySelector('pre').textContent = code;
+  card.querySelector('button').onclick = () => runScript(name, code, card);
+  return card;
+}
+
+// 工作模式：reply 是 {message, scripts[]} 的 JSON，按字段渲染，不靠正则。
+function renderWork(reply){
+  let data = null;
+  try { data = JSON.parse(reply); } catch(e){ data = null; }
+  if (!data || !Array.isArray(data.scripts)) return null;  // 解析不动，交回落
+  const cards = data.scripts.map((s, i) =>
+    scriptCard((s.name || ('script_' + (i+1) + '.py')), s.content || ''));
+  return {message: data.message || '', cards};
+}
+
+// 聊天模式（及工作模式解析失败回落）：从 ```py ... ``` 抽代码块
+function renderChat(text){
   const re = /```(?:python|py)?\n([\s\S]*?)```/g;
-  let m, cleaned = text, idx = 0;
+  let m, idx = 0;
   const cards = [];
   while ((m = re.exec(text))){
     const code = m[1].trim();
-    const name = 'script_' + (++idx) + '.py';
-    const card = document.createElement('div');
-    card.className = 'script';
-    card.innerHTML = '<div class="hint">待执行脚本 · ' + name + '</div>' +
-      '<pre></pre><button>执行</button><div class="out"></div>';
-    card.querySelector('pre').textContent = code;
-    card.querySelector('button').onclick = () => runScript(name, code, card);
-    cards.push(card);
+    cards.push(scriptCard('script_' + (++idx) + '.py', code));
   }
   return {cleaned: text.replace(re, ''), cards};
 }
@@ -80,9 +99,10 @@ async function send(){
   inp.value = '';
   add('user', text.replace(/</g,'&lt;'));
   const wait = add('assistant', '<span class="hint">思考中…</span>');
+  const mode = (document.getElementById('mode') || {}).value || 'work';
   const started = await fetch('/api/chat', {
     method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({text})
+    body: JSON.stringify({text, mode})
   }).then(r=>r.json());
   if (!started.ok){ wait.innerHTML = '<span class="err">'+started.error+'</span>'; return; }
   const timer = setInterval(async ()=>{
@@ -90,8 +110,15 @@ async function send(){
     if (p.state === 'running') return;
     clearInterval(timer);
     if (p.state === 'error'){ wait.innerHTML = '<span class="err">'+p.error+'</span>'; return; }
-    const {cleaned, cards} = renderScripts(p.reply||'');
-    wait.innerHTML = cleaned.replace(/</g,'&lt;') || '<span class="hint">(无文本)</span>';
+    let message = '', cards = [];
+    if (p.mode === 'work'){
+      const r = renderWork(p.reply||'');
+      if (r){ message = r.message; cards = r.cards; }
+      else { const c = renderChat(p.reply||''); message = c.cleaned; cards = c.cards; }  // 回落
+    } else {
+      const c = renderChat(p.reply||''); message = c.cleaned; cards = c.cards;
+    }
+    wait.innerHTML = message.replace(/</g,'&lt;') || '<span class="hint">(无文本)</span>';
     cards.forEach(c=> log.appendChild(c));
   }, 800);
 }

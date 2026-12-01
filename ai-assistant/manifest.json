@@ -1,7 +1,7 @@
 {
   "id": "ai-assistant",
   "name": "AI 助手",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "entry": "main",
   "type": "app",
   "description": "AI 助手：聊天模式自由对话，工作模式按结构化契约生成 Python 脚本落盘 vfs，由用户选择是否交 repl 执行",
@@ -15,44 +15,6 @@
   "desktop": {
     "group": "工具"
   },
-  "settings": [
-    {
-      "key": "base_url",
-      "label": "Base URL",
-      "type": "string",
-      "default": "https://api.siliconflow.cn/v1"
-    },
-    {
-      "key": "api_key",
-      "label": "API Key",
-      "type": "secret",
-      "default": ""
-    },
-    {
-      "key": "model",
-      "label": "Model",
-      "type": "string",
-      "default": "Qwen/Qwen3-8B"
-    },
-    {
-      "key": "mode",
-      "label": "运行模式（work=结构化动作协议 / chat=自由对话）",
-      "type": "string",
-      "default": "work"
-    },
-    {
-      "key": "enable_thinking",
-      "label": "开启思考（Qwen3 等混合推理模型）",
-      "type": "string",
-      "default": "false"
-    },
-    {
-      "key": "strict_tools",
-      "label": "工具结构化输出（strict，服务端按 schema 强约束参数）",
-      "type": "string",
-      "default": "true"
-    }
-  ],
   "files": [
     "manifest.json",
     "main.py",

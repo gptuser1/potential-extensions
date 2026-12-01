@@ -6,7 +6,10 @@
 - 脚本生成后展示在扩展页，由用户自己决定是否执行；点「执行」才走 /api/run，
   由后端调 repl.run service 跑 vfs 里的脚本。执行不经过 LLM。
 
-依赖内核能力：ctx.settings/net(http)/storage(vfs)/service(use repl.run)/route/kv。
+依赖内核能力：ctx.net(http)/ctx.storage(vfs)/ctx.service(use repl.run)/ctx.route/ctx.kv。
+配置（base_url/api_key/model/mode/...）不存在伪造的 manifest settings 里，
+而是由用户在扩展网页的设置面板填写，经 /api/config 落进 ctx.kv（本扩展私有），
+_conf 统一从 ctx.kv 读。
 """
 
 import os
@@ -20,7 +23,17 @@ import requests
 DOC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "doc")
 SCRIPT_DIR = "/home/scripts"          # vfs 共享卷约定目录，repl 与助手同一棵树
 MAX_TURNS = 6                          # agent loop 最大轮数，防 read_doc 死循环
+CONFIG_KEY = "config"                  # ctx.kv 里存配置的键
 _jobs = {}                             # job_id -> {state, ...}，进程内；新对话不清理也无害
+
+DEFAULTS = {
+    "base_url": "https://api.siliconflow.cn/v1",
+    "api_key": "",
+    "model": "Qwen/Qwen3-8B",
+    "mode": "work",
+    "enable_thinking": "false",
+    "strict_tools": "true",
+}
 
 
 def _log(ctx, msg):
@@ -31,37 +44,65 @@ def _log(ctx, msg):
 
 
 # ---------------------------------------------------------------- 配置
+def _load_raw(ctx):
+    """从 ctx.kv 读用户配置（dict）；缺失/异常一律回空 dict，由 _conf 补默认值。"""
+    try:
+        cfg = ctx.kv.get(CONFIG_KEY, {}) or {}
+        return cfg if isinstance(cfg, dict) else {}
+    except Exception:
+        return {}
+
+
 def _conf(ctx):
-    g = ctx.settings.get
+    raw = _load_raw(ctx)
+    def g(k):
+        return raw.get(k, DEFAULTS.get(k, ""))
+    mode = (str(g("mode") or "work").lower().strip() or "work")
     return {
-        "base_url": (g("base_url") or "https://api.siliconflow.cn/v1").rstrip("/"),
+        "base_url": (g("base_url") or DEFAULTS["base_url"]).rstrip("/"),
         "api_key": g("api_key") or "",
-        "model": g("model") or "Qwen/Qwen3-8B",
+        "model": g("model") or DEFAULTS["model"],
         # 思考开关：硅基流动对 Qwen3 等混合推理模型用 enable_thinking 控制。
-        # 默认开，要关必须显式传 false，故始终带上该字段。
+        # 默认关，要开需显式传 true；无论开关都带上该字段（Qwen3 默认开思考，不传 false 关不掉）。
         "enable_thinking": (str(g("enable_thinking") or "false").lower()
                             in ("1", "true", "yes", "on")),
         # 运行模式：chat=自由对话（自然语言+正则抓代码块）；work=动作协议
         # （最终响应强制 json_schema，出 {message, scripts[]}，前端不靠正则）。
-        "mode": (str(g("mode") or "work").lower().strip() or "work"),
-        # 工具结构化输出：strict=true 时服务端按 schema 强约束 tool 参数，
-        # 补小模型漏字段/类型飘的短板。个别模型/网关不支持 strict 会返回 400，
-        # 此时到设置页关掉即可（走非 strict 的宽松模式）。
+        "mode": mode,
+        # 工具结构化输出：strict=true 时服务端按 schema 强约束 tool 参数。
+        # 个别模型/网关不支持 strict 会返回 400，此时关掉即走宽松模式。
         # work 模式下强制 strict（动作协议离不开结构化参数），chat 模式跟随设置。
-        "strict_tools": (_mode_is_work(g) or
+        "strict_tools": (mode != "chat" or
                          str(g("strict_tools") or "true").lower()
                          not in ("0", "false", "no", "off")),
         # 是否对最终响应注入 response_format(json_schema)。仅 work 模式开启。
-        "use_schema": _mode_is_work(g),
+        "use_schema": mode != "chat",
     }
 
 
-def _mode_is_work(g):
-    """读取 mode 设置，默认 work。抽成函数便于 _conf 内派生其它开关。"""
-    try:
-        return str(g("mode") or "work").lower().strip() != "chat"
-    except Exception:
-        return True
+def _public_config(ctx):
+    """给前端的设置回显：api_key 只回是否已配置，不回明文。"""
+    raw = _load_raw(ctx)
+    return {
+        "base_url": raw.get("base_url", DEFAULTS["base_url"]),
+        "model": raw.get("model", DEFAULTS["model"]),
+        "mode": raw.get("mode", DEFAULTS["mode"]),
+        "enable_thinking": str(raw.get("enable_thinking", DEFAULTS["enable_thinking"])),
+        "strict_tools": str(raw.get("strict_tools", DEFAULTS["strict_tools"])),
+        "has_api_key": bool(raw.get("api_key")),
+    }
+
+
+def _save_config(ctx, data):
+    """合并保存用户配置到 ctx.kv；api_key 仅当显式传非空值才覆盖，避免回显抹掉已存 key。"""
+    raw = _load_raw(ctx)
+    for k in ("base_url", "model", "mode", "enable_thinking", "strict_tools"):
+        if data.get(k) is not None:
+            raw[k] = str(data[k])
+    if data.get("api_key"):
+        raw["api_key"] = str(data["api_key"])
+    ctx.kv.set(CONFIG_KEY, raw)
+    return _public_config(ctx)
 
 
 # 工作模式最终响应的结构化契约：模型不再吐自由文本+```py 代码块，
@@ -351,9 +392,20 @@ def setup(ctx):
             return {"ok": False, "error": str(e)}
         return {"ok": True, "result": res}
 
+    # 配置读写：参数在扩展网页的设置面板填，落进 ctx.kv（不依赖伪造的 manifest settings）
+    def config_get():
+        return {"ok": True, "config": _public_config(ctx)}
+
+    def config_set(body=None):
+        data = body if isinstance(body, dict) else {}
+        cfg = _save_config(ctx, data)
+        return {"ok": True, "config": cfg}
+
     ctx.route.post("/api/chat", chat)
     ctx.route.get("/api/chat/{job_id}", chat_poll)
     ctx.route.get("/api/scripts", scripts)
     ctx.route.post("/api/run", run)
+    ctx.route.get("/api/config", config_get)
+    ctx.route.post("/api/config", config_set)
 
     _log(ctx, "ai-assistant setup done")

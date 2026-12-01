@@ -20,18 +20,64 @@
   #in{flex:1;background:var(--card);color:var(--fg);border:1px solid #333;border-radius:10px;padding:10px}
   #mode{background:var(--card);color:var(--fg);border:1px solid #333;border-radius:10px;padding:0 8px;font-size:13px}
   #send{background:var(--ac);color:#fff;border:0;border-radius:10px;padding:0 16px}
+  #gear{background:var(--card);color:var(--fg);border:1px solid #333;border-radius:10px;padding:0 12px;font-size:16px}
   .hint{color:var(--mut);font-size:12px}
+  /* 设置面板 */
+  #mask{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;align-items:flex-end;z-index:9}
+  #mask.show{display:flex}
+  #panel{background:var(--card);width:100%;border-radius:16px 16px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom))}
+  #panel h3{margin:0 0 12px;font-size:15px}
+  #panel label{display:block;font-size:12px;color:var(--mut);margin:10px 0 4px}
+  #panel input,#panel select{width:100%;background:var(--bg);color:var(--fg);border:1px solid #333;border-radius:8px;padding:8px}
+  #panel .row{display:flex;gap:8px;margin-top:16px}
+  #panel .row button{flex:1;border:0;border-radius:8px;padding:10px;font-size:14px}
+  #save{background:var(--ac);color:#fff}
+  #cancel{background:#2a2a3d;color:var(--fg)}
+  #tip{font-size:12px;color:#ffcf8f;margin-top:10px;display:none}
 </style>
 </head>
 <body>
 <div id="log"><p class="hint">说需求，如「画一下 y=x²」。助手会生成脚本，你决定要不要执行。</p></div>
 <div id="bar">
+  <button id="gear" title="设置">⚙</button>
   <select id="mode" title="运行模式">
     <option value="work" selected>工作模式</option>
     <option value="chat">聊天模式</option>
   </select>
   <input id="in" placeholder="输入需求…（新对话自动开始）">
   <button id="send">发送</button>
+</div>
+
+<div id="mask">
+  <div id="panel">
+    <h3>AI 助手设置</h3>
+    <label>Base URL</label>
+    <input id="cfg_base_url" placeholder="https://api.siliconflow.cn/v1">
+    <label>API Key（硅基流动 sk-…，留空则不修改已保存的）</label>
+    <input id="cfg_api_key" type="password" placeholder="sk-…">
+    <label>模型</label>
+    <input id="cfg_model" placeholder="Qwen/Qwen3-8B">
+    <label>运行模式</label>
+    <select id="cfg_mode">
+      <option value="work">工作模式（结构化）</option>
+      <option value="chat">聊天模式（自由对话）</option>
+    </select>
+    <label>开启思考（Qwen3 等混合推理模型）</label>
+    <select id="cfg_enable_thinking">
+      <option value="false">关闭</option>
+      <option value="true">开启</option>
+    </select>
+    <label>工具结构化输出（strict）</label>
+    <select id="cfg_strict_tools">
+      <option value="true">开启</option>
+      <option value="false">关闭</option>
+    </select>
+    <div id="tip"></div>
+    <div class="row">
+      <button id="cancel">取消</button>
+      <button id="save">保存</button>
+    </div>
+  </div>
 </div>
 <script>
 const log = document.getElementById('log');
@@ -125,6 +171,65 @@ async function send(){
 
 document.getElementById('send').onclick = send;
 inp.addEventListener('keydown', e=>{ if (e.key==='Enter') send(); });
+
+// ---- 设置面板：参数落进后端 ctx.kv，不依赖伪造的 manifest settings ----
+const mask = document.getElementById('mask');
+const tip = document.getElementById('tip');
+function setVal(id, v){ if (v !== undefined && v !== null) document.getElementById(id).value = v; }
+
+async function openSettings(){
+  const c = await fetch('/api/config').then(r=>r.json()).catch(()=>({config:{}}));
+  const cfg = c.config || {};
+  setVal('cfg_base_url', cfg.base_url || 'https://api.siliconflow.cn/v1');
+  setVal('cfg_model', cfg.model || 'Qwen/Qwen3-8B');
+  setVal('cfg_mode', cfg.mode || 'work');
+  setVal('cfg_enable_thinking', String(cfg.enable_thinking || 'false'));
+  setVal('cfg_strict_tools', String(cfg.strict_tools || 'true'));
+  document.getElementById('cfg_api_key').value = '';
+  tip.style.display = cfg.has_api_key ? 'none' : 'block';
+  tip.textContent = cfg.has_api_key ? '' : '⚠ 尚未配置 API Key，请先填写并保存，否则请求会失败。';
+  mask.classList.add('show');
+}
+function closeSettings(){ mask.classList.remove('show'); }
+
+document.getElementById('gear').onclick = openSettings;
+document.getElementById('cancel').onclick = closeSettings;
+mask.addEventListener('click', e=>{ if (e.target === mask) closeSettings(); });
+document.getElementById('save').onclick = async ()=>{
+  const body = {
+    base_url: document.getElementById('cfg_base_url').value.trim(),
+    model: document.getElementById('cfg_model').value.trim(),
+    mode: document.getElementById('cfg_mode').value,
+    enable_thinking: document.getElementById('cfg_enable_thinking').value,
+    strict_tools: document.getElementById('cfg_strict_tools').value,
+  };
+  const key = document.getElementById('cfg_api_key').value.trim();
+  if (key) body.api_key = key;   // 留空不覆盖已存 key
+  const r = await fetch('/api/config', {
+    method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)
+  }).then(r=>r.json()).catch(()=>({ok:false}));
+  if (r.ok){
+    // 同步顶部模式下拉
+    const m = document.getElementById('mode'); if (m && body.mode) m.value = body.mode;
+    closeSettings();
+    if (!body.api_key && !r.config.has_api_key){
+      add('assistant', '<span class="hint">已保存，但仍未配置 API Key，请再进设置填写。</span>');
+    }
+  } else {
+    tip.style.display = 'block'; tip.textContent = '保存失败';
+  }
+};
+
+// 启动：未配 key 时给一条提示，引导进设置
+(async ()=>{
+  const c = await fetch('/api/config').then(r=>r.json()).catch(()=>({config:{}}));
+  const cfg = c.config || {};
+  const m = document.getElementById('mode'); if (m && cfg.mode) m.value = cfg.mode;
+  if (!cfg.has_api_key){
+    add('assistant', '<span class="hint">首次使用请点左下 ⚙ 填写 API Key（硅基流动 sk-…）等参数，否则请求会失败。</span>');
+  }
+})();
+
 if (window.__onShow) window.__onShow = () => {};
 </script>
 </body>

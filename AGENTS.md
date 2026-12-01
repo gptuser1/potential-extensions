@@ -181,7 +181,7 @@ python3.10 tools/dev_server.py --port 31001 --plugins /path/to/potential-extensi
 - [ ] `entry` 指向的文件存在，`setup(ctx)` 可调用
 - [ ] `web` 指向的文件存在，页面内资源用相对路径
 - [ ] `permissions` 只声明真正用到的能力
-- [ ] 用 `ctx.service.provide` 对外提供服务的扩展，已提供 `SERVICE.md`（方法签名/返回/副作用/失败/示例）；只声明 `service` 权限做调用（`ctx.use`）的不要求，格式见主仓 EXTENSIONS.md §5.12
+- [ ] 用 `ctx.service.provide` 对外提供服务的扩展，在 `main.py` 顶部 docstring 写了 `service-api` 围栏块（单一事实源），并已运行 `python3 tools/gen_service_docs.py` 生成 `SERVICE.md` 与 `services.registry.json`；只声明 `service` 权限做调用（`ctx.use`）的不要求。格式见下方「对外接口文档」一节，契约字段口径见主仓 EXTENSIONS.md §5.12
 - [ ] `deps`（如用到）在 `manifest.json` 与 `index.json` 两处一致
 - [ ] 没有把密钥、口令写进静态文件或 `manifest.json`
 - [ ] 长任务没有放在 HTTP handler / `setup` 里
@@ -196,6 +196,51 @@ CSS 变量层与选择器层的完整规范见主仓
 [docs/features/themes/README.md](https://github.com/gptuser1/potential/blob/main/docs/features/themes/README.md)。
 
 ---
+
+## 4.1 对外接口文档（service-api 围栏块）
+
+对外提供服务的扩展（`ctx.service.provide`），**接口信息的单一事实源是
+`main.py` 顶部 docstring 里的一段围栏块**，不另建 service.json / 不手写
+SERVICE.md。这样接口变更只改一处，脚本负责派生，杜绝多处漏改。
+
+围栏格式（YAML，写在模块 docstring 内）：
+
+```python
+"""...扩展说明...
+
+.. service-api:: <service 名>
+   service: <service 名>
+   stability: stable | beta | deprecated
+   summary: 一句话说明
+   permissions: {provider: [...], caller: [service]}
+   methods:
+     - name: <方法名>
+       signature: "method(a, b) -> dict"
+       desc: 做什么
+       params:
+         - {name: a, type: str, required: true, desc: "..."}
+       returns:
+         success: {example: {...}, notes: ["..."]}
+         failure: {raises: false, example: {ok: false, error: "..."}}
+       constraints: ["5s 看门狗", "..."]
+   side_effects: {store: "...", bus: "...", fs: "..."}   # 可选
+   http_routes: [{method: GET, path: /latest, desc: "..."}]  # 可选
+   example: |
+     ctx.use("<service>").method(...)
+.. end-service-api::
+"""
+```
+
+生成与校验（仓库根目录）：
+
+```bash
+python3 tools/gen_service_docs.py            # 从注释生成 <id>/SERVICE.md + services.registry.json
+python3 tools/gen_service_docs.py --check    # CI/发布前校验：与注释不一致则退出码 1
+```
+
+- `SERVICE.md` 和 `services.registry.json` **都是生成物，勿手改**；改接口只编辑 `main.py` 注释。
+- `services.registry.json` 是聚合注册表，供 App 与 ai-assistant 的 `read_doc` 消费（渐进式披露的语料源）。
+- 发布前必须 `--check` 通过，即注释与生成物一致。范本见 `repl/main.py`、`matplotlib-plot/main.py`。
 
 ## 5. 自检（必须通过）
 
@@ -234,6 +279,9 @@ for e in idx['extensions']:
 
 print(f'OK: {len(idx["extensions"])} extensions')
 PY
+
+# 再跑接口文档一致性校验（有 service-api 围栏块时生效）：
+python3 tools/gen_service_docs.py --check
 ```
 
 ---

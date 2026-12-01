@@ -7,13 +7,46 @@ APP 会禁止启用，页面不会 import 失败。
 
 对外能力一览：
   * service：ctx.use("matplotlib-plot.draw").draw(...) 同步取回 PNG。
-             ★ 对外契约（签名 / 返回 / 副作用 / 失败）见 SERVICE.md ★
+             ★ 对外契约（签名 / 返回 / 副作用 / 失败）见 SERVICE.md（由下方围栏块自动生成）★
   * HTTP   ：POST /draw（同 draw 逻辑）、GET /latest、GET /version。
   * store  ：matplotlib-plot.last 存「最近一张」元数据（不含图本体）。
   * bus    ：发布 matplotlib-plot.drawn，payload {points, at}。
   * fs     ：latest.png 落图本体。
 
 分工纪律：service 要结果、bus 发通知、store 留读模型、fs 放大对象。
+
+.. service-api:: matplotlib-plot.draw
+   service: matplotlib-plot.draw
+   stability: stable
+   summary: 把一组 X/Y 数字用 Agg 后端画成折线图，同步返回 base64 PNG
+   permissions: {provider: [service], caller: [service]}
+   methods:
+     - name: draw
+       signature: "draw(x, y, title='', xlabel='', ylabel='', grid=False) -> dict"
+       desc: 用 Agg 后端把一组 X/Y 数字画成折线图，同步返回 PNG（base64）。HTTP 路由 POST /draw 与共用同一份逻辑。
+       params:
+         - {name: x, type: str, required: true, desc: "X 数据，空白或逗号分隔数字，如 '1 2 3'"}
+         - {name: y, type: str, required: true, desc: "Y 数据，格式同 x；点数须与 x 一致"}
+         - {name: title, type: str, required: false, desc: "图标题，超 80 字符截断"}
+         - {name: xlabel, type: str, required: false, desc: "X 轴标签，超 40 字符截断"}
+         - {name: ylabel, type: str, required: false, desc: "Y 轴标签，超 40 字符截断"}
+         - {name: grid, type: bool/str, required: false, desc: "真值(True/'1'/'true'/'yes'/'on')时显示网格"}
+       returns:
+         success:
+           example: {ok: true, image: "<base64 PNG，无 data: 前缀>", points: 3, at: 1700000000.0, title: "折线图"}
+         failure:
+           raises: false
+           example: {ok: false, error: "X/Y 点数不一致：2 vs 3"}
+       constraints: ["单次数据点上限 2000(MAX_POINTS)", "x/y 为空、含非数字、点数不一致都会 {ok:false}"]
+   side_effects: {fs: "latest.png 落图本体", store: "matplotlib-plot.last 存元数据(不含图本体)", bus: "发布 matplotlib-plot.drawn，payload {points, at}"}
+   http_routes:
+     - {method: GET, path: /latest, desc: "最近一张的 {ok, image, points, at, title}"}
+     - {method: GET, path: /version, desc: "{ok, matplotlib: 版本}"}
+   example: |
+     res = ctx.use("matplotlib-plot.draw").draw(x="1 2 3 4", y="4 1 5 2", title="示例", grid=True)
+     if res["ok"]:
+         img_html = '<img src="data:image/png;base64,' + res["image"] + '">'
+.. end-service-api::
 """
 
 import base64

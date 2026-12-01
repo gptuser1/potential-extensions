@@ -1,0 +1,117 @@
+{
+  "schema": 1,
+  "services": [
+    {
+      "service": "matplotlib-plot.draw",
+      "ext": "matplotlib-plot",
+      "summary": "把一组 X/Y 数字用 Agg 后端画成折线图，同步返回 base64 PNG",
+      "stability": "stable",
+      "permissions": {
+        "provider": [
+          "service"
+        ],
+        "caller": [
+          "service"
+        ]
+      },
+      "methods": [
+        {
+          "name": "draw",
+          "signature": "draw(x, y, title='', xlabel='', ylabel='', grid=False) -> dict",
+          "params": [
+            {
+              "name": "x",
+              "type": "str",
+              "required": true,
+              "desc": "X 数据，空白或逗号分隔数字，如 '1 2 3'"
+            },
+            {
+              "name": "y",
+              "type": "str",
+              "required": true,
+              "desc": "Y 数据，格式同 x；点数须与 x 一致"
+            },
+            {
+              "name": "title",
+              "type": "str",
+              "required": false,
+              "desc": "图标题，超 80 字符截断"
+            },
+            {
+              "name": "xlabel",
+              "type": "str",
+              "required": false,
+              "desc": "X 轴标签，超 40 字符截断"
+            },
+            {
+              "name": "ylabel",
+              "type": "str",
+              "required": false,
+              "desc": "Y 轴标签，超 40 字符截断"
+            },
+            {
+              "name": "grid",
+              "type": "bool/str",
+              "required": false,
+              "desc": "真值(True/'1'/'true'/'yes'/'on')时显示网格"
+            }
+          ]
+        }
+      ],
+      "http_routes": [
+        {
+          "method": "GET",
+          "path": "/latest",
+          "desc": "最近一张的 {ok, image, points, at, title}"
+        },
+        {
+          "method": "GET",
+          "path": "/version",
+          "desc": "{ok, matplotlib: 版本}"
+        }
+      ]
+    },
+    {
+      "service": "repl.run",
+      "ext": "repl",
+      "summary": "端内 Python 脚本/片段执行服务，复用持久命名空间",
+      "stability": "stable",
+      "permissions": {
+        "provider": [
+          "service",
+          "storage"
+        ],
+        "caller": [
+          "service"
+        ]
+      },
+      "methods": [
+        {
+          "name": "run_file",
+          "signature": "run_file(path) -> dict",
+          "params": [
+            {
+              "name": "path",
+              "type": "str",
+              "required": true,
+              "desc": "以 / 开头的 vfs 虚拟绝对路径，如 /home/scripts/plot.py；相对路径/越界/含 .. 一律转 {ok:false}"
+            }
+          ]
+        },
+        {
+          "name": "run",
+          "signature": "run(code) -> dict",
+          "params": [
+            {
+              "name": "code",
+              "type": "str",
+              "required": true,
+              "desc": "Python 源码字符串"
+            }
+          ]
+        }
+      ],
+      "http_routes": []
+    }
+  ]
+}

@@ -8,12 +8,54 @@
     能力，相当于一个运行时控制台，写扩展时调试非常顺手。
   * run_file(path) / POST /run {path}：按「路径」读取源码并执行，复用同一
     命名空间与同一套执行/回显逻辑；路径直接交给 ctx.vfs 的虚拟根。
+  * service：ctx.use("repl.run").run_file(path) / .run(code) 同步执行脚本或
+    代码片段，复用同一持久命名空间。★ 对外契约见 SERVICE.md（由下方围栏块自动生成）★
+    典型用法：别的扩展把脚本写到 vfs 共享卷，再把虚拟路径交给本服务执行。
 
 稳定性：
   * 内核 watchdog 对 /eval 调用有默认 5s 超时，死循环会被注入 CallTimeout
     并停掉扩展。CallTimeout 继承 BaseException，下面只 except Exception，
     不会吞掉超时信号。前端提示「单次约 5 秒上限」，要长任务请用 task。
   * 这是自用扩展，ns 里是用户自己的代码，不做沙箱；能力边界就是 ctx 的权限。
+
+.. service-api:: repl.run
+   service: repl.run
+   stability: stable
+   summary: 端内 Python 脚本/片段执行服务，复用持久命名空间
+   permissions: {provider: [service, storage], caller: [service]}
+   methods:
+     - name: run_file
+       signature: "run_file(path) -> dict"
+       desc: 按 vfs 虚拟绝对路径读取一份 Python 脚本并执行，复用持久命名空间 ns。
+       params:
+         - {name: path, type: str, required: true, desc: "以 / 开头的 vfs 虚拟绝对路径，如 /home/scripts/plot.py；相对路径/越界/含 .. 一律转 {ok:false}"}
+       returns:
+         success:
+           example: {ok: true, stdout: "", stderr: "", result: null, showed: false, ms: 12.3, vars: ["x", "plt"], path: "/home/scripts/plot.py"}
+           notes: ["result 仅末行是表达式时回显其值，否则 null", "vars 为执行后命名空间里非 __ 开头的名字"]
+         failure:
+           raises: false
+           example: {ok: false, error: "FileNotFoundError: /home/scripts/plot.py", ms: 1.0}
+       constraints: ["5s 看门狗：同步执行，单次约 5 秒上限", "无沙箱：与 repl UI 共享同一持久命名空间", "只走 vfs 虚拟绝对路径，不碰 ctx.fs 私有区"]
+     - name: run
+       signature: "run(code) -> dict"
+       desc: 直接执行一段 Python 源码字符串（不落盘），签名与返回同 run_file，但无 path 字段。
+       params:
+         - {name: code, type: str, required: true, desc: "Python 源码字符串"}
+       returns:
+         success: {example: {ok: true, stdout: "", result: null, ms: 5.0}}
+         failure: {raises: false, example: {ok: false, error: "ZeroDivisionError: ..."}}
+   side_effects: {ns: "脚本定义的变量/函数/import 在后续调用继续可用", vfs: "读取脚本；产物由脚本自行落共享卷"}
+   example: |
+     ctx.vfs.write_text("/home/scripts/plot_y_x2.py",
+         "import matplotlib; matplotlib.use('Agg')\n"
+         "import matplotlib.pyplot as plt, numpy as np\n"
+         "plt.plot(np.linspace(-5,5,400), np.linspace(-5,5,400)**2)\n"
+         "plt.savefig('/home/scripts/plot_y_x2.png')\n")
+     res = ctx.use("repl.run").run_file("/home/scripts/plot_y_x2.py")
+     if not res["ok"]:
+         ...  # 把 res["error"] 回灌给模型自检改脚本
+.. end-service-api::
 """
 
 import ast

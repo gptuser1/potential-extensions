@@ -42,12 +42,17 @@ button{cursor:pointer}
 
 .side{border-right:1px solid var(--line);padding:12px 10px}
 @media(max-width:680px){.side{border-right:0;border-bottom:1px solid var(--line)}}
-.side-title{font-size:11px;color:var(--dim);letter-spacing:.5px;margin:0 4px 8px;
-  display:flex;justify-content:space-between;align-items:center}
+.table-pick summary{list-style:none;cursor:pointer;font-size:11px;color:var(--dim);
+  letter-spacing:.5px;margin:0 4px 8px;display:flex;align-items:center}
+.table-pick summary::-webkit-details-marker{display:none}
+.table-pick summary #table-meta{margin-left:auto;margin-right:8px}
+.table-pick summary::after{content:'▾';font-size:10px;transition:transform .15s}
+.table-pick[open] summary::after{transform:rotate(180deg)}
+.table-pick:not([open]) summary{margin-bottom:0}
 .side-search{width:100%;background:#0E1216;border:1px solid var(--line);color:var(--text);
   border-radius:9px;padding:7px 10px;font-size:12.5px;outline:none;margin-bottom:8px}
 .side-search:focus{border-color:var(--accent)}
-.table-list{display:flex;flex-direction:column;gap:2px;max-height:52vh;overflow:auto}
+.table-list{display:flex;flex-direction:column;gap:2px;max-height:38vh;overflow:auto}
 @media(max-width:680px){
   .table-list{flex-direction:row;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;
     max-height:none;padding-bottom:2px}
@@ -142,9 +147,11 @@ pre.create{background:#0E1216;border:1px solid var(--line);border-radius:11px;
 
 <div class="layout">
   <aside class="side">
-    <div class="side-title"><span>表</span><span id="table-meta"></span></div>
-    <input class="side-search" id="table-search" placeholder="筛选表名…">
-    <div class="table-list" id="table-list"></div>
+    <details class="table-pick" id="table-pick" open>
+      <summary><span>表</span><span id="table-meta"></span></summary>
+      <input class="side-search" id="table-search" placeholder="筛选表名…">
+      <div class="table-list" id="table-list"></div>
+    </details>
   </aside>
   <section class="work">
     <div class="tabs">
@@ -230,6 +237,7 @@ const $ = id => document.getElementById(id);
 const flashEl = $('flash');
 let curTable = null, curPage = 1, pages = 1, tableMeta = null;
 let editMode = 'edit', editPk = null, flashTimer;
+const narrowScreen = window.matchMedia('(max-width:680px)');
 
 function esc(s){
   return String(s ?? '').replace(/[&<>"']/g, c =>
@@ -329,6 +337,7 @@ async function openTable(name, page = 1){
   curTable = name; curPage = page;
   document.querySelectorAll('.table-item').forEach(b =>
     b.classList.toggle('on', b.dataset.name === name));
+  if (narrowScreen.matches) $('table-pick').open = false;
   switchTab('data');
   try {
     const d = await api(`api/rows/${encodeURIComponent(name)}?page=${page}`);
@@ -490,6 +499,7 @@ document.querySelectorAll('.mask').forEach(m =>
   m.addEventListener('click', e => { if (e.target === m) m.classList.remove('on'); }));
 
 (async function init(){
+  $('table-pick').open = !narrowScreen.matches;
   await loadState();
   await loadTables();
 })();

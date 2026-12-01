@@ -96,7 +96,7 @@
     {
       "id": "mysql-client",
       "name": "MySQL 客户端",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "description": "连接 MySQL，浏览表结构、分页看数据、增删改行、跑即时 SQL",
       "color": "#00758F",
       "permissions": [],

@@ -157,6 +157,44 @@ def render_md(doc):
     return "\n".join(L).rstrip() + "\n"
 
 
+def render_services_md(registry):
+    """把聚合注册表渲染成 ai-assistant 的 read_doc 语料（doc/services.md）。
+
+    这样 ai-assistant 的渐进式披露与各扩展 main.py 的围栏注释共用同一事实源：
+    改接口→跑脚本→SERVICE.md / registry / 助手语料 三处一起刷新。
+    """
+    L = ["# 跨扩展服务契约一览（自动生成）\n",
+         "> 由 `tools/gen_service_docs.py` 从各扩展 main.py 的 `.. service-api::` "
+         "围栏生成，**请勿手改**。\n",
+         "| 服务 | 稳定性 | 方法 | 说明 |", "|---|---|---|---|"]
+    for s in registry["services"]:
+        methods = "、".join("`%s`" % m["name"] for m in s["methods"])
+        L.append("| `%s` | %s | %s | %s |" % (
+            s["service"], s.get("stability", "未标注"), methods, s.get("summary", "")))
+    L.append("")
+    for s in registry["services"]:
+        L.append("## `%s`\n" % s["service"])
+        L.append(s.get("summary", "") + "\n")
+        for m in s["methods"]:
+            L.append("### `%s`\n" % m["signature"])
+            if m.get("params"):
+                L.append("| 参数 | 类型 | 必填 | 说明 |")
+                L.append("|---|---|---|---|")
+                for p in m["params"]:
+                    L.append("| `%s` | %s | %s | %s |" % (
+                        p["name"], p["type"], "是" if p["required"] else "否", p["desc"]))
+                L.append("")
+            ret = m.get("returns", {})
+            if "success" in ret:
+                L.append("成功返回：`%s`\n" % json.dumps(
+                    ret["success"].get("example", {}), ensure_ascii=False))
+            if "failure" in ret:
+                raises = "抛异常" if ret["failure"].get("raises") else "不抛异常"
+                L.append("失败（%s）：`%s`\n" % (raises, json.dumps(
+                    ret["failure"].get("example", {}), ensure_ascii=False)))
+    return "\n".join(L).rstrip() + "\n"
+
+
 def registry_entry(doc):
     return {
         "service": doc["service"],
@@ -197,10 +235,15 @@ def main():
         registry["services"].append(registry_entry(doc))
     reg_path = ROOT / "services.registry.json"
     reg_text = json.dumps(registry, ensure_ascii=False, indent=2) + "\n"
+    services_md_path = ROOT / "ai-assistant" / "doc" / "services.md"
+    services_md = render_services_md(registry)
     if check:
         cur = reg_path.read_text(encoding="utf-8") if reg_path.exists() else None
         if cur != reg_text:
             dirty.append("services.registry.json")
+        cur = services_md_path.read_text(encoding="utf-8") if services_md_path.exists() else None
+        if cur != services_md:
+            dirty.append("ai-assistant/doc/services.md")
         if dirty:
             print("[--check] 以下文件与 main.py 注释不一致，请运行生成器：")
             print("\n".join("  - " + d for d in dirty))
@@ -208,7 +251,8 @@ def main():
         print(f"[--check] OK：{len(docs)} 个 service 契约与 main.py 注释一致")
         return 0
     reg_path.write_text(reg_text, encoding="utf-8")
-    print(f"生成完成：{len(docs)} 个 SERVICE.md + services.registry.json")
+    services_md_path.write_text(services_md, encoding="utf-8")
+    print(f"生成完成：{len(docs)} 个 SERVICE.md + services.registry.json + ai-assistant/doc/services.md")
     return 0
 
 

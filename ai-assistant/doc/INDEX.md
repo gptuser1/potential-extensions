@@ -5,8 +5,12 @@
 | 文档 | 何时读 |
 |---|---|
 | `repl-env.md` | 任何时候写脚本前——解释器、可用库、matplotlib 用法、落盘/产物约定、错误排查 |
+| `services.md` | 需要跨扩展调用时——全仓 `ctx.use(...)` 服务契约（签名/参数/返回/失败），自动生成 |
 
 读取方式：调 `read_doc({path: "repl-env.md"})`，大文件用 `offset`/`limit` 分页。
+
+> `services.md` 由各扩展 `main.py` 顶部 `.. service-api::` 围栏注释自动生成，
+> 与 `SERVICE.md`、`services.registry.json` 同一事实源；接口变更只改注释再跑生成器。
 
 约定速记：
 - 脚本一律写到 `/home/scripts/<名字>.py`（vfs 共享卷，repl 同一棵树可见）。

@@ -82,7 +82,7 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "read_doc",
-            "description": "读取 ai-assistant 内置文档（repl 环境、可用库、落盘与产物约定、matplotlib 用法）。写脚本前不确定环境或用法时调用；普通寒暄不要调。",
+            "description": "读取 ai-assistant 内置文档。path 用 repl-env.md 查执行环境与用法；用 services.md 查全仓跨扩展服务契约（签名/参数/返回）。写脚本前不确定环境、或要调别的扩展时调用；普通寒暄不要调。",
             "parameters": {
                 "type": "object",
                 "properties": {

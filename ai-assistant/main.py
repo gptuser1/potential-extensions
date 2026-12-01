@@ -24,6 +24,9 @@ DOC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "doc")
 SCRIPT_DIR = "/home/scripts"          # vfs 共享卷约定目录，repl 与助手同一棵树
 MAX_TURNS = 6                          # agent loop 最大轮数，防 read_doc 死循环
 CONFIG_KEY = "config"                  # ctx.kv 里存配置的键
+LLM_CONNECT_TIMEOUT = 10               # 连接超时（秒）
+LLM_READ_TIMEOUT = 120                 # 读取超时（秒）；Qwen3 带 tools+schema 常超 30s
+LLM_MAX_RETRIES = 1                    # 仅对读超时重试（网络抖动），其他错误不重试
 _jobs = {}                             # job_id -> {state, ...}，进程内；新对话不清理也无害
 
 DEFAULTS = {
@@ -260,6 +263,32 @@ def _system_prompt(use_schema):
     return head + "规则：\n" + common + "\n# 文档索引\n" + index
 
 
+# ---------------------------------------------------------------- LLM 调用
+def _post_chat(ctx, cfg, body):
+    """调用 chat/completions；读超时给足时间并对网络抖动重试一次。
+
+    失败抛带可读中文的异常（保留原始错误文本，便于定位），不吞细节。
+    """
+    url = cfg["base_url"] + "/chat/completions"
+    headers = {"Authorization": "Bearer " + cfg["api_key"]}
+    timeout = (LLM_CONNECT_TIMEOUT, LLM_READ_TIMEOUT)
+    for attempt in range(LLM_MAX_RETRIES + 1):
+        try:
+            return requests.post(url, headers=headers, json=body, timeout=timeout)
+        except requests.exceptions.Timeout as e:
+            if attempt < LLM_MAX_RETRIES:
+                _log(ctx, "LLM 读超时，重试 %d/%d：%s"
+                     % (attempt + 1, LLM_MAX_RETRIES, e))
+                continue
+            raise RuntimeError(
+                "模型响应超时（连接 %ds / 读取 %ds，已重试 %d 次）。"
+                "可稍后重试、换用更快的模型或在设置里关闭「开启思考」。原始错误：%s"
+                % (LLM_CONNECT_TIMEOUT, LLM_READ_TIMEOUT, LLM_MAX_RETRIES, e)
+            )
+        except requests.exceptions.RequestException as e:
+            raise RuntimeError("网络请求失败：%s" % e)
+
+
 # ---------------------------------------------------------------- agent loop
 def _run_agent(ctx, job, user_text, history):
     """在后台线程跑。job 是 _jobs[job_id]，实时写回状态供前端轮询。"""
@@ -297,12 +326,7 @@ def _run_agent(ctx, job, user_text, history):
                     "stream": False,                            # 关闭流式输出
                     "enable_thinking": cfg["enable_thinking"]}  # 思考开/关
             body.update(payload_extra)
-            resp = requests.post(
-                cfg["base_url"] + "/chat/completions",
-                headers={"Authorization": "Bearer " + cfg["api_key"]},
-                json=body,
-                timeout=30,
-            )
+            resp = _post_chat(ctx, cfg, body)
             if resp.status_code != 200:
                 job.update(state="error", error="LLM %d: %s" % (resp.status_code, resp.text[:200]))
                 return

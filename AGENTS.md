@@ -181,7 +181,7 @@ python3.10 tools/dev_server.py --port 31001 --plugins /path/to/potential-extensi
 - [ ] `entry` 指向的文件存在，`setup(ctx)` 可调用
 - [ ] `web` 指向的文件存在，页面内资源用相对路径
 - [ ] `permissions` 只声明真正用到的能力
-- [ ] 声明了 `service` 权限的扩展，已提供 `SERVICE.md`（方法签名/返回/副作用/失败/示例），格式见主仓 EXTENSIONS.md §5.12
+- [ ] 用 `ctx.service.provide` 对外提供服务的扩展，已提供 `SERVICE.md`（方法签名/返回/副作用/失败/示例）；只声明 `service` 权限做调用（`ctx.use`）的不要求，格式见主仓 EXTENSIONS.md §5.12
 - [ ] `deps`（如用到）在 `manifest.json` 与 `index.json` 两处一致
 - [ ] 没有把密钥、口令写进静态文件或 `manifest.json`
 - [ ] 长任务没有放在 HTTP handler / `setup` 里

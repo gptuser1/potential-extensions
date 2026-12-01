@@ -7,9 +7,14 @@
   由后端调 repl.run service 跑 vfs 里的脚本。执行不经过 LLM。
 
 依赖内核能力：ctx.net(http)/ctx.storage(vfs)/ctx.service(use repl.run)/ctx.route/ctx.kv。
-配置（base_url/api_key/model/mode/...）不存在伪造的 manifest settings 里，
+配置（base_url/api_key/model/mode/stream/...）不存在伪造的 manifest settings 里，
 而是由用户在扩展网页的设置面板填写，经 config 路由落进 ctx.kv（本扩展私有），
 _conf 统一从 ctx.kv 读。扩展路由统一不带 /api 前缀——内核分发时已剥离。
+
+流式输出（stream=true，默认开）：LLM 逐 chunk 返回，思考增量在
+delta.reasoning_content、正文在 delta.content、工具调用按 index 分片。
+后端把累积文本写进 job，前端轮询逐字渲染；思考过程单独成区展示。
+关掉 stream 走原来的非流式路径，行为不变。
 """
 
 import os
@@ -36,6 +41,7 @@ DEFAULTS = {
     "mode": "work",
     "enable_thinking": "false",
     "strict_tools": "true",
+    "stream": "true",
 }
 
 
@@ -80,6 +86,8 @@ def _conf(ctx):
                          not in ("0", "false", "no", "off")),
         # 是否对最终响应注入 response_format(json_schema)。仅 work 模式开启。
         "use_schema": mode != "chat",
+        # 流式输出：开=逐 chunk 渲染思考/正文；关=等非流式完整响应。
+        "stream": str(g("stream") or "true").lower() not in ("0", "false", "no", "off"),
     }
 
 
@@ -92,6 +100,7 @@ def _public_config(ctx):
         "mode": raw.get("mode", DEFAULTS["mode"]),
         "enable_thinking": str(raw.get("enable_thinking", DEFAULTS["enable_thinking"])),
         "strict_tools": str(raw.get("strict_tools", DEFAULTS["strict_tools"])),
+        "stream": str(raw.get("stream", DEFAULTS["stream"])),
         "has_api_key": bool(raw.get("api_key")),
     }
 
@@ -99,7 +108,7 @@ def _public_config(ctx):
 def _save_config(ctx, data):
     """合并保存用户配置到 ctx.kv；api_key 仅当显式传非空值才覆盖，避免回显抹掉已存 key。"""
     raw = _load_raw(ctx)
-    for k in ("base_url", "model", "mode", "enable_thinking", "strict_tools"):
+    for k in ("base_url", "model", "mode", "enable_thinking", "strict_tools", "stream"):
         if data.get(k) is not None:
             raw[k] = str(data[k])
     if data.get("api_key"):
@@ -289,6 +298,110 @@ def _post_chat(ctx, cfg, body):
             raise RuntimeError("网络请求失败：%s" % e)
 
 
+def _post_chat_stream(ctx, cfg, body, job):
+    """流式调用 chat/completions（SSE）。
+
+    逐 chunk 把正文/思考增量累加进 job["content"] / job["reasoning"]，前端轮询即可逐字渲染。
+    工具调用按 index 分片累积（id/name/arguments 可能分多个 chunk 到达），
+    最终组装成与非流式同构的 message 返回，让 agent loop 后续逻辑保持不变。
+    """
+    url = cfg["base_url"] + "/chat/completions"
+    headers = {"Authorization": "Bearer " + cfg["api_key"]}
+    timeout = (LLM_CONNECT_TIMEOUT, LLM_READ_TIMEOUT)
+
+    def _open():
+        # requests 的 stream=True 必须同时设在请求参数上；超时只约束连接与两次读取间隔。
+        for attempt in range(LLM_MAX_RETRIES + 1):
+            try:
+                return requests.post(url, headers=headers, json=body,
+                                     stream=True, timeout=timeout)
+            except requests.exceptions.Timeout as e:
+                if attempt < LLM_MAX_RETRIES:
+                    _log(ctx, "LLM 流式连接超时，重试 %d/%d：%s"
+                         % (attempt + 1, LLM_MAX_RETRIES, e))
+                    continue
+                raise RuntimeError(
+                    "模型响应超时（连接 %ds / 读取 %ds，已重试 %d 次）。"
+                    "可稍后重试、换用更快的模型或关闭「开启思考」。原始错误：%s"
+                    % (LLM_CONNECT_TIMEOUT, LLM_READ_TIMEOUT, LLM_MAX_RETRIES, e)
+                )
+            except requests.exceptions.RequestException as e:
+                raise RuntimeError("网络请求失败：%s" % e)
+
+    resp = _open()
+    try:
+        if resp.status_code != 200:
+            raise RuntimeError("LLM %d: %s" % (resp.status_code, resp.text[:200]))
+
+        content_parts = []          # 本轮正文分片
+        reasoning_parts = []        # 本轮思考分片
+        tool_acc = {}               # index -> {"id","name","arguments_parts"}
+
+        for raw in resp.iter_lines(decode_unicode=True):
+            if not raw:
+                continue
+            line = raw.strip()
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                break
+            try:
+                chunk = json.loads(data)
+            except ValueError:
+                continue
+            choices = chunk.get("choices") or []
+            if not choices:
+                continue
+            delta = choices[0].get("delta") or {}
+
+            # 思考过程增量：硅基流动/Qwen3 的 reasoning_content
+            reasoning = delta.get("reasoning_content")
+            if reasoning:
+                reasoning_parts.append(reasoning)
+                job["reasoning"] = job.get("reasoning", "") + reasoning
+            # 正文增量
+            piece = delta.get("content")
+            if piece:
+                content_parts.append(piece)
+                job["content"] = job.get("content", "") + piece
+
+            # 工具调用分片：按 index 累积，arguments 是逐段 JSON 片段
+            for tc in (delta.get("tool_calls") or []):
+                idx = tc.get("index", 0)
+                acc = tool_acc.setdefault(
+                    idx, {"id": "", "name": "", "args": []})
+                if tc.get("id"):
+                    acc["id"] = tc["id"]
+                fn = tc.get("function") or {}
+                if fn.get("name"):
+                    acc["name"] = fn["name"]
+                if fn.get("arguments"):
+                    acc["args"].append(fn["arguments"])
+    finally:
+        try:
+            resp.close()
+        except Exception:
+            pass
+
+    content = "".join(content_parts)
+    if reasoning_parts:
+        # 思考片段并入本轮正文前缀用特殊标记，前端单独展示 reasoning 字段，不塞进 content
+        pass
+    tool_calls = []
+    for idx in sorted(tool_acc):
+        acc = tool_acc[idx]
+        tool_calls.append({
+            "id": acc["id"],
+            "type": "function",
+            "function": {"name": acc["name"], "arguments": "".join(acc["args"])},
+        })
+    msg = {"role": "assistant", "content": content}
+    if tool_calls:
+        msg["tool_calls"] = tool_calls
+    return msg
+
+
 # ---------------------------------------------------------------- agent loop
 def _run_agent(ctx, job, user_text, history):
     """在后台线程跑。job 是 _jobs[job_id]，实时写回状态供前端轮询。"""
@@ -323,14 +436,24 @@ def _run_agent(ctx, job, user_text, history):
             body = {"model": cfg["model"], "messages": messages,
                     "tools": _build_tools(cfg["strict_tools"]),
                     "tool_choice": "auto", "temperature": 0.2,
-                    "stream": False,                            # 关闭流式输出
+                    "stream": bool(cfg["stream"]),              # 流式开/关
                     "enable_thinking": cfg["enable_thinking"]}  # 思考开/关
             body.update(payload_extra)
-            resp = _post_chat(ctx, cfg, body)
-            if resp.status_code != 200:
-                job.update(state="error", error="LLM %d: %s" % (resp.status_code, resp.text[:200]))
-                return
-            msg = resp.json()["choices"][0]["message"]
+            # 每轮正文单独成段：流式时清空本轮 content 缓冲，思考 reasoning 跨轮累积不清。
+            job["content"] = ""
+            if cfg["stream"]:
+                msg = _post_chat_stream(ctx, cfg, body, job)
+            else:
+                resp = _post_chat(ctx, cfg, body)
+                if resp.status_code != 200:
+                    job.update(state="error", error="LLM %d: %s" % (resp.status_code, resp.text[:200]))
+                    return
+                msg = resp.json()["choices"][0]["message"]
+                # 非流式也把思考文本回填，供前端展示
+                thinking = msg.get("reasoning_content")
+                if thinking:
+                    job["reasoning"] = job.get("reasoning", "") + thinking
+                job["content"] = msg.get("content") or ""
             messages.append(msg)
             calls = msg.get("tool_calls") or []
             if not calls:
@@ -376,7 +499,8 @@ def setup(ctx):
         # 前端可由下拉临时指定模式（chat/work），缺省用设置项默认值
         mode_override = mode or None
         job_id = uuid.uuid4().hex
-        job = {"state": "running", "mode_override": mode_override}
+        job = {"state": "running", "mode_override": mode_override,
+               "content": "", "reasoning": ""}
         _jobs[job_id] = job
         hist = list(state["history"])
         threading.Thread(target=_run_agent, args=(ctx, job, text, hist), daemon=True).start()
@@ -389,10 +513,15 @@ def setup(ctx):
         if job.get("state") == "done":
             state["history"] = job.get("history", [])
             return {"ok": True, "state": "done", "reply": job.get("reply", ""),
-                    "mode": job.get("mode", "chat")}
+                    "mode": job.get("mode", "chat"),
+                    "reasoning": job.get("reasoning", "")}
         if job.get("state") == "error":
-            return {"ok": True, "state": "error", "error": job.get("error", "")}
-        return {"ok": True, "state": "running"}
+            return {"ok": True, "state": "error", "error": job.get("error", ""),
+                    "reasoning": job.get("reasoning", "")}
+        # running：带上本轮已累积的正文与思考，前端逐字增量渲染
+        return {"ok": True, "state": "running",
+                "content": job.get("content", ""),
+                "reasoning": job.get("reasoning", "")}
 
     def scripts():
         try:

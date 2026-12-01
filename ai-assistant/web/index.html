@@ -11,6 +11,14 @@
   .msg{margin:10px 0;padding:10px 12px;border-radius:12px;background:var(--card)}
   .msg.user{background:#2a2a3d}
   .role{font-size:11px;color:var(--mut);margin-bottom:4px}
+  /* 思考过程：折叠、灰色小字，流式时实时增长 */
+  .think{margin:4px 0 8px;border-left:2px solid #4a4a5f;padding:4px 0 4px 10px}
+  .think summary{cursor:pointer;font-size:11px;color:var(--mut);list-style:none}
+  .think summary::-webkit-details-marker{display:none}
+  .think summary::before{content:'▸ ';}
+  .think[open] summary::before{content:'▾ ';}
+  .think .think-body{font-size:12px;color:#8a8aa0;white-space:pre-wrap;margin-top:4px;max-height:220px;overflow:auto}
+  .body-text{white-space:pre-wrap}
   .script{background:#0e0e14;border:1px solid #333;border-radius:10px;padding:10px;margin:8px 0}
   .script pre{overflow:auto;font:12px/1.4 monospace;margin:6px 0;color:#c8c8d8}
   .script button{background:var(--ac);color:#fff;border:0;border-radius:8px;padding:6px 14px;font-size:13px}
@@ -71,6 +79,11 @@
     <select id="cfg_strict_tools">
       <option value="true">开启</option>
       <option value="false">关闭</option>
+    </select>
+    <label>流式输出</label>
+    <select id="cfg_stream">
+      <option value="true">开启（逐字显示思考与回复）</option>
+      <option value="false">关闭（等完整回复）</option>
     </select>
     <div id="tip"></div>
     <div class="row">
@@ -157,12 +170,30 @@ async function runScript(name, code, card){
   if (res.ok === false) out.innerHTML += '\n<span class="err">执行失败</span>';
 }
 
+// 建一个带「思考区 + 正文区」的助手气泡，返回可增量更新的引用。
+function assistantBubble(){
+  const root = document.createElement('div');
+  root.className = 'msg assistant';
+  const role = document.createElement('div');
+  role.className = 'role'; role.textContent = 'assistant';
+  const think = document.createElement('details');
+  think.className = 'think'; think.style.display = 'none';
+  const sum = document.createElement('summary'); sum.textContent = '思考过程';
+  const thinkBody = document.createElement('div'); thinkBody.className = 'think-body';
+  think.appendChild(sum); think.appendChild(thinkBody);
+  const body = document.createElement('div'); body.className = 'body-text';
+  body.innerHTML = '<span class="hint">思考中…</span>';
+  root.appendChild(role); root.appendChild(think); root.appendChild(body);
+  log.appendChild(root);
+  return {root, think, thinkBody, body};
+}
+
 async function send(){
   const text = inp.value.trim();
   if (!text) return;
   inp.value = '';
   add('user', text.replace(/</g,'&lt;'));
-  const wait = add('assistant', '<span class="hint">思考中…</span>');
+  const ui = assistantBubble();
   const mode = (document.getElementById('mode') || {}).value || 'work';
   let started;
   try {
@@ -170,15 +201,42 @@ async function send(){
       method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({text, mode})
     });
-  } catch(e){ wait.innerHTML = '<span class="err">请求失败：'+e.message+'</span>'; return; }
-  if (!started.ok){ wait.innerHTML = '<span class="err">'+started.error+'</span>'; return; }
+  } catch(e){ ui.body.innerHTML = '<span class="err">请求失败：'+e.message+'</span>'; return; }
+  if (!started.ok){ ui.body.innerHTML = '<span class="err">'+started.error+'</span>'; return; }
+
+  let startedAt = Date.now();
   const timer = setInterval(async ()=>{
     let p;
     try { p = await api('chat/'+started.job_id); }
-    catch(e){ clearInterval(timer); wait.innerHTML = '<span class="err">查询失败：'+e.message+'</span>'; return; }
-    if (p.state === 'running') return;
+    catch(e){ clearInterval(timer); ui.body.innerHTML = '<span class="err">查询失败：'+e.message+'</span>'; return; }
+
+    // running：增量渲染思考过程与正文（后端给的是累积文本，直接覆盖即可）。
+    if (p.state === 'running'){
+      if (p.reasoning){
+        ui.think.style.display = '';
+        ui.think.open = true;
+        ui.thinkBody.textContent = p.reasoning;
+      }
+      if (p.content) ui.body.textContent = p.content;
+      // 长时间无思考无正文时给个动态提示，避免看起来卡死
+      if (!p.content && !p.reasoning){
+        const sec = Math.floor((Date.now()-startedAt)/1000);
+        ui.body.innerHTML = '<span class="hint">思考中… ' + sec + 's</span>';
+      }
+      return;
+    }
     clearInterval(timer);
-    if (p.state === 'error'){ wait.innerHTML = '<span class="err">'+p.error+'</span>'; return; }
+    // 收尾：思考过程定稿（保留区）
+    if (p.reasoning){
+      ui.think.style.display = '';
+      ui.thinkBody.textContent = p.reasoning;
+    } else {
+      ui.think.remove();
+    }
+    if (p.state === 'error'){
+      ui.body.innerHTML = '<span class="err">'+p.error+'</span>';
+      return;
+    }
     let message = '', cards = [];
     if (p.mode === 'work'){
       const r = renderWork(p.reply||'');
@@ -187,9 +245,9 @@ async function send(){
     } else {
       const c = renderChat(p.reply||''); message = c.cleaned; cards = c.cards;
     }
-    wait.innerHTML = message.replace(/</g,'&lt;') || '<span class="hint">(无文本)</span>';
+    ui.body.innerHTML = message.replace(/</g,'&lt;') || '<span class="hint">(无文本)</span>';
     cards.forEach(c=> log.appendChild(c));
-  }, 800);
+  }, 600);
 }
 
 document.getElementById('send').onclick = send;
@@ -208,6 +266,7 @@ async function openSettings(){
   setVal('cfg_mode', cfg.mode || 'work');
   setVal('cfg_enable_thinking', String(cfg.enable_thinking || 'false'));
   setVal('cfg_strict_tools', String(cfg.strict_tools || 'true'));
+  setVal('cfg_stream', String(cfg.stream === undefined ? 'true' : cfg.stream));
   document.getElementById('cfg_api_key').value = '';
   tip.style.display = cfg.has_api_key ? 'none' : 'block';
   tip.textContent = cfg.has_api_key ? '' : '⚠ 尚未配置 API Key，请先填写并保存，否则请求会失败。';
@@ -225,6 +284,7 @@ document.getElementById('save').onclick = async ()=>{
     mode: document.getElementById('cfg_mode').value,
     enable_thinking: document.getElementById('cfg_enable_thinking').value,
     strict_tools: document.getElementById('cfg_strict_tools').value,
+    stream: document.getElementById('cfg_stream').value,
   };
   const key = document.getElementById('cfg_api_key').value.trim();
   if (key) body.api_key = key;   // 留空不覆盖已存 key

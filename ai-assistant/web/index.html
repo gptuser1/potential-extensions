@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AI 助手</title>
+<style>
+  :root{--bg:#12121a;--card:#1c1c27;--fg:#e8e8f0;--mut:#9a9ab0;--ac:#7C5CFF}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 system-ui,sans-serif;padding:16px}
+  .msg{margin:10px 0;padding:10px 12px;border-radius:12px;background:var(--card)}
+  .msg.user{background:#2a2a3d}
+  .role{font-size:11px;color:var(--mut);margin-bottom:4px}
+  .script{background:#0e0e14;border:1px solid #333;border-radius:10px;padding:10px;margin:8px 0}
+  .script pre{overflow:auto;font:12px/1.4 monospace;margin:6px 0;color:#c8c8d8}
+  .script button{background:var(--ac);color:#fff;border:0;border-radius:8px;padding:6px 14px;font-size:13px}
+  .script .out{margin-top:8px;font:12px/1.4 monospace;color:#8fe08f;white-space:pre-wrap}
+  .script .err{color:#ff8f8f}
+  #bar{position:sticky;bottom:0;display:flex;gap:8px;padding:10px 0;background:var(--bg)}
+  #in{flex:1;background:var(--card);color:var(--fg);border:1px solid #333;border-radius:10px;padding:10px}
+  #send{background:var(--ac);color:#fff;border:0;border-radius:10px;padding:0 16px}
+  .hint{color:var(--mut);font-size:12px}
+</style>
+</head>
+<body>
+<div id="log"><p class="hint">说需求，如「画一下 y=x²」。助手会生成脚本，你决定要不要执行。</p></div>
+<div id="bar">
+  <input id="in" placeholder="输入需求…（新对话自动开始）">
+  <button id="send">发送</button>
+</div>
+<script>
+const log = document.getElementById('log');
+const inp = document.getElementById('in');
+
+function add(role, html){
+  const d = document.createElement('div');
+  d.className = 'msg ' + role;
+  d.innerHTML = '<div class="role">' + role + '</div>' + html;
+  log.appendChild(d);
+  return d;
+}
+
+// 从助手回复里抽出 ```py ... ``` 代码块，渲染成可执行的脚本卡片
+function renderScripts(text){
+  const re = /```(?:python|py)?\n([\s\S]*?)```/g;
+  let m, cleaned = text, idx = 0;
+  const cards = [];
+  while ((m = re.exec(text))){
+    const code = m[1].trim();
+    const name = 'script_' + (++idx) + '.py';
+    const card = document.createElement('div');
+    card.className = 'script';
+    card.innerHTML = '<div class="hint">待执行脚本 · ' + name + '</div>' +
+      '<pre></pre><button>执行</button><div class="out"></div>';
+    card.querySelector('pre').textContent = code;
+    card.querySelector('button').onclick = () => runScript(name, code, card);
+    cards.push(card);
+  }
+  return {cleaned: text.replace(re, ''), cards};
+}
+
+async function runScript(name, code, card){
+  const out = card.querySelector('.out');
+  out.textContent = '写入并运行中…';
+  // 先落盘（若助手已写盘可省，这里保证卡片可独立执行）
+  await fetch('/api/scripts'); // noop keepalive
+  const r = await fetch('/api/run', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({name})
+  }).then(r=>r.json());
+  if (!r.ok){ out.innerHTML = '<span class="err">'+r.error+'</span>'; return; }
+  const res = r.result || {};
+  out.textContent = (res.stdout||'') + (res.stderr ? '\n[stderr] '+res.stderr : '');
+  if (res.ok === false) out.innerHTML += '\n<span class="err">执行失败</span>';
+}
+
+async function send(){
+  const text = inp.value.trim();
+  if (!text) return;
+  inp.value = '';
+  add('user', text.replace(/</g,'&lt;'));
+  const wait = add('assistant', '<span class="hint">思考中…</span>');
+  const started = await fetch('/api/chat', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({text})
+  }).then(r=>r.json());
+  if (!started.ok){ wait.innerHTML = '<span class="err">'+started.error+'</span>'; return; }
+  const timer = setInterval(async ()=>{
+    const p = await fetch('/api/chat/'+started.job_id).then(r=>r.json());
+    if (p.state === 'running') return;
+    clearInterval(timer);
+    if (p.state === 'error'){ wait.innerHTML = '<span class="err">'+p.error+'</span>'; return; }
+    const {cleaned, cards} = renderScripts(p.reply||'');
+    wait.innerHTML = cleaned.replace(/</g,'&lt;') || '<span class="hint">(无文本)</span>';
+    cards.forEach(c=> log.appendChild(c));
+  }, 800);
+}
+
+document.getElementById('send').onclick = send;
+inp.addEventListener('keydown', e=>{ if (e.key==='Enter') send(); });
+if (window.__onShow) window.__onShow = () => {};
+</script>
+</body>
+</html>

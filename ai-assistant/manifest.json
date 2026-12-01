@@ -1,0 +1,23 @@
+{
+  "id": "ai-assistant",
+  "name": "AI 助手",
+  "version": "0.1.0",
+  "entry": "main.py",
+  "type": "app",
+  "description": "按需求生成 Python 脚本并落盘到 vfs，由用户在扩展页选择是否交给 repl 执行",
+  "color": "#7C5CFF",
+  "permissions": ["net", "storage", "service"],
+  "web": "web/index.html",
+  "settings": [
+    { "key": "base_url", "label": "Base URL", "type": "string", "default": "https://api.openai.com/v1" },
+    { "key": "api_key", "label": "API Key", "type": "secret", "default": "" },
+    { "key": "model", "label": "Model", "type": "string", "default": "gpt-4o-mini" }
+  ],
+  "files": [
+    "manifest.json",
+    "main.py",
+    "web/index.html",
+    "doc/INDEX.md",
+    "doc/repl-env.md"
+  ]
+}

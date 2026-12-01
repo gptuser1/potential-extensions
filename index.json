@@ -192,6 +192,16 @@
       ]
     },
     {
+      "id": "ai-assistant",
+      "name": "AI 助手",
+      "version": "0.1.0",
+      "description": "按需求生成 Python 脚本落盘到 vfs，由用户在扩展页选择是否交给 repl 执行",
+      "color": "#7C5CFF",
+      "permissions": ["net", "storage", "service"],
+      "path": "ai-assistant",
+      "files": ["manifest.json", "main.py", "web/index.html", "doc/INDEX.md", "doc/repl-env.md"]
+    },
+    {
       "id": "repl",
       "name": "Python REPL",
       "version": "1.3.0",

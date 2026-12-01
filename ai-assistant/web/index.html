@@ -91,6 +91,24 @@ function add(role, html){
   return d;
 }
 
+// 统一的 API 调用：扩展页 URL 是 /ext/<id>/，必须用相对路径 api/xxx；
+// 写成 /api/xxx 会打到内核根路由（404），且原来 .catch(()=>({ok:false}))
+// 把错误吞掉只剩「保存失败」。这里把 HTTP 状态 / 非 JSON / 网络错误都变成可读文本。
+async function api(path, opts){
+  const url = 'api/' + String(path).replace(/^\/+/, '');
+  let res;
+  try { res = await fetch(url, opts); }
+  catch(e){ throw new Error('网络错误：' + (e && e.message ? e.message : e)); }
+  const text = await res.text().catch(()=> '');
+  let data;
+  try { data = text ? JSON.parse(text) : {}; }
+  catch(e){
+    throw new Error('HTTP ' + res.status + ' 非 JSON 响应：' + text.slice(0, 160));
+  }
+  if (!res.ok) throw new Error('HTTP ' + res.status + '：' + (data.error || data.message || text.slice(0,160)));
+  return data;
+}
+
 // 构造一张脚本卡片
 function scriptCard(name, code){
   const card = document.createElement('div');
@@ -128,11 +146,11 @@ async function runScript(name, code, card){
   const out = card.querySelector('.out');
   out.textContent = '写入并运行中…';
   // 先落盘（若助手已写盘可省，这里保证卡片可独立执行）
-  await fetch('/api/scripts'); // noop keepalive
-  const r = await fetch('/api/run', {
-    method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({name})
-  }).then(r=>r.json());
+  await api('scripts'); // noop keepalive
+  let r;
+  try {
+    r = await api('run', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({name})});
+  } catch(e){ out.innerHTML = '<span class="err">请求失败：'+e.message+'</span>'; return; }
   if (!r.ok){ out.innerHTML = '<span class="err">'+r.error+'</span>'; return; }
   const res = r.result || {};
   out.textContent = (res.stdout||'') + (res.stderr ? '\n[stderr] '+res.stderr : '');
@@ -146,13 +164,18 @@ async function send(){
   add('user', text.replace(/</g,'&lt;'));
   const wait = add('assistant', '<span class="hint">思考中…</span>');
   const mode = (document.getElementById('mode') || {}).value || 'work';
-  const started = await fetch('/api/chat', {
-    method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({text, mode})
-  }).then(r=>r.json());
+  let started;
+  try {
+    started = await api('chat', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({text, mode})
+    });
+  } catch(e){ wait.innerHTML = '<span class="err">请求失败：'+e.message+'</span>'; return; }
   if (!started.ok){ wait.innerHTML = '<span class="err">'+started.error+'</span>'; return; }
   const timer = setInterval(async ()=>{
-    const p = await fetch('/api/chat/'+started.job_id).then(r=>r.json());
+    let p;
+    try { p = await api('chat/'+started.job_id); }
+    catch(e){ clearInterval(timer); wait.innerHTML = '<span class="err">查询失败：'+e.message+'</span>'; return; }
     if (p.state === 'running') return;
     clearInterval(timer);
     if (p.state === 'error'){ wait.innerHTML = '<span class="err">'+p.error+'</span>'; return; }
@@ -178,7 +201,7 @@ const tip = document.getElementById('tip');
 function setVal(id, v){ if (v !== undefined && v !== null) document.getElementById(id).value = v; }
 
 async function openSettings(){
-  const c = await fetch('/api/config').then(r=>r.json()).catch(()=>({config:{}}));
+  let c; try { c = await api('config'); } catch(e){ tip.style.display='block'; tip.textContent='读取配置失败：'+e.message; mask.classList.add('show'); return; }
   const cfg = c.config || {};
   setVal('cfg_base_url', cfg.base_url || 'https://api.siliconflow.cn/v1');
   setVal('cfg_model', cfg.model || 'Qwen/Qwen3-8B');
@@ -205,9 +228,9 @@ document.getElementById('save').onclick = async ()=>{
   };
   const key = document.getElementById('cfg_api_key').value.trim();
   if (key) body.api_key = key;   // 留空不覆盖已存 key
-  const r = await fetch('/api/config', {
-    method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)
-  }).then(r=>r.json()).catch(()=>({ok:false}));
+  let r;
+  try { r = await api('config', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)}); }
+  catch(e){ tip.style.display = 'block'; tip.textContent = '保存失败：' + e.message; return; }
   if (r.ok){
     // 同步顶部模式下拉
     const m = document.getElementById('mode'); if (m && body.mode) m.value = body.mode;
@@ -222,7 +245,7 @@ document.getElementById('save').onclick = async ()=>{
 
 // 启动：未配 key 时给一条提示，引导进设置
 (async ()=>{
-  const c = await fetch('/api/config').then(r=>r.json()).catch(()=>({config:{}}));
+  const c = await api('config').catch(()=>({config:{}}));
   const cfg = c.config || {};
   const m = document.getElementById('mode'); if (m && cfg.mode) m.value = cfg.mode;
   if (!cfg.has_api_key){

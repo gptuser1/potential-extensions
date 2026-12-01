@@ -1,0 +1,15 @@
+{
+  "id": "file-manager",
+  "name": "文件管理",
+  "version": "1.0.0",
+  "entry": "main",
+  "type": "app",
+  "permissions": ["storage"],
+  "web": "web/index.html",
+  "icon": "icon.svg",
+  "color": "#2E9E6B",
+  "description": "浏览并管理 vfs 虚拟文件系统：逐级浏览目录、查看和编辑文本、新建文件与目录、重命名、删除、导入导出",
+  "desktop": {
+    "group": "工具"
+  }
+}

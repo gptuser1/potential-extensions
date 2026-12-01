@@ -215,7 +215,7 @@
     {
       "id": "repl",
       "name": "Python REPL",
-      "version": "1.4.0",
+      "version": "1.5.0",
       "description": "手机上的 Python 交互解释器：变量跨输入保留，可按 / 开头的虚拟路径执行文件，通过跨扩展服务调用其他扩展，并把脚本执行能力作为 repl.run 服务对外提供",
       "color": "#3DDC84",
       "permissions": [
@@ -245,6 +245,22 @@
       "permissions": [],
       "type": "app",
       "path": "2048",
+      "files": [
+        "manifest.json",
+        "main.py",
+        "web/index.html",
+        "icon.svg"
+      ]
+    },
+    {
+      "id": "file-manager",
+      "name": "文件管理",
+      "version": "1.0.0",
+      "description": "浏览并管理 vfs 虚拟文件系统：逐级浏览目录、查看和编辑文本、新建文件与目录、重命名、删除、导入导出",
+      "color": "#2E9E6B",
+      "permissions": ["storage"],
+      "type": "app",
+      "path": "file-manager",
       "files": [
         "manifest.json",
         "main.py",

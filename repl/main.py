@@ -82,6 +82,7 @@ def _help():
         "REPL 速查：\n"
         "  ctx.kv / ctx.db / ctx.fs   —— 无需权限，直接可用\n"
         "  run_file('/home/scripts/demo.py') —— 按路径执行文件，变量留在同一命名空间\n"
+        "  路径输入框旁点「浏览」可逐级浏览 vfs 目录、点选文件自动填入路径\n"
         "  ctx.vfs.list('/') 看根下目录；ctx.vfs.list('/home') 看该目录下文件\n"
         "  r = ctx.use('matplotlib-plot.draw').draw(x='1 2 3', y='4 5 6')\n"
         "      —— 跨扩展服务调用：在 repl 里画图，切到绘图扩展能看到\n"
@@ -138,6 +139,59 @@ def run_file(path):
     d = run(source)
     d["path"] = path
     return d
+
+
+def browse(path="/"):
+    """列一个 vfs 目录，供前端文件浏览器逐级下钻、点选文件填路径。
+
+    只做"列这一层"，不递归、不过滤扩展名——路径语义和越界/..判定全交给
+    ctx.vfs，扩展不重复实现。返回 parent 让前端能"返回上一级"，避免前端
+    自己拼路径时把卷首段拼错。
+    """
+    started = time.perf_counter()
+    if not isinstance(path, str):
+        path = "/"
+    path = path.strip() or "/"
+    if not path.startswith("/"):
+        path = "/" + path
+    try:
+        if _ctx is None:
+            raise RuntimeError("REPL 尚未就绪")
+        # 传进来的若是文件路径，退回其父目录，浏览器始终停在目录上。
+        if not _ctx.vfs.is_dir(path):
+            path = path.rstrip("/").rsplit("/", 1)[0] or "/"
+        entries = []
+        for it in _ctx.vfs.list(path) or []:
+            name = str(it.get("name") or "")
+            if not name:
+                continue
+            entries.append({
+                "name": name,
+                "dir": bool(it.get("dir")),
+                "size": int(it.get("size") or 0),
+            })
+        trimmed = path.rstrip("/")
+        if not trimmed:
+            parent = None                       # 根目录没有上一级
+        else:
+            parent = trimmed.rsplit("/", 1)[0] or "/"
+            if parent == trimmed:
+                parent = None
+        return {
+            "ok": True,
+            "path": path,
+            "parent": parent,
+            "entries": entries,
+            "ms": round((time.perf_counter() - started) * 1000, 1),
+        }
+    except Exception as e:
+        return {
+            "ok": False,
+            "error": type(e).__name__ + ": " + str(e),
+            "path": path,
+            "entries": [],
+            "ms": round((time.perf_counter() - started) * 1000, 1),
+        }
 
 
 def run(code):
@@ -253,6 +307,7 @@ def setup(ctx):
     _setup_ns(ctx)
     ctx.route.post("/eval", run)
     ctx.route.post("/run", run_file)
+    ctx.route.post("/browse", browse)
     ctx.route.post("/reset", reset)
     ctx.route.get("/state", state)
-    ctx.log.info("REPL 就绪：POST /eval {code} / POST /run {path} / POST /reset / GET /state")
+    ctx.log.info("REPL 就绪：POST /eval {code} / POST /run {path} / POST /browse {path} / POST /reset / GET /state")

@@ -42,9 +42,28 @@
   #save{background:var(--ac);color:#fff}
   #cancel{background:#2a2a3d;color:var(--fg)}
   #tip{font-size:12px;color:#ffcf8f;margin-top:10px;display:none}
+  /* 会话工具栏与历史抽屉 */
+  #sbar{display:flex;align-items:center;gap:8px;padding-bottom:8px;border-bottom:1px solid #2a2a38;margin-bottom:10px}
+  #sbar .title{flex:1;font-size:13px;color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #sbar button{background:var(--card);color:var(--fg);border:1px solid #333;border-radius:8px;padding:5px 10px;font-size:12px}
+  #hismask{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;z-index:10}
+  #hismask.show{display:block}
+  #hisdrawer{position:absolute;top:0;left:0;bottom:0;width:min(82%,320px);background:var(--card);padding:16px;overflow:auto}
+  #hisdrawer h3{margin:0 0 12px;font-size:15px}
+  .hitem{padding:10px;border-radius:10px;background:var(--bg);margin-bottom:8px;cursor:pointer;position:relative}
+  .hitem.cur{border:1px solid var(--ac)}
+  .hitem .ht{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:44px}
+  .hitem .hm{font-size:11px;color:var(--mut);margin-top:4px}
+  .hitem .hdel{position:absolute;right:8px;top:8px;background:transparent;color:var(--mut);border:0;font-size:16px;line-height:1}
+  #hisnew{width:100%;background:var(--ac);color:#fff;border:0;border-radius:10px;padding:10px;font-size:14px;margin-bottom:12px}
 </style>
 </head>
 <body>
+<div id="sbar">
+  <button id="histbtn" title="历史对话">☰ 历史</button>
+  <span class="title" id="stitle">新对话</span>
+  <button id="snew" title="新建对话">＋ 新对话</button>
+</div>
 <div id="log"><p class="hint">说需求，如「画一下 y=x²」。助手会生成脚本，你决定要不要执行。</p></div>
 <div id="bar">
   <button id="gear" title="设置">⚙</button>
@@ -92,6 +111,14 @@
     </div>
   </div>
 </div>
+
+<div id="hismask">
+  <div id="hisdrawer">
+    <h3>历史对话</h3>
+    <button id="hisnew">＋ 新建对话</button>
+    <div id="hislist"></div>
+  </div>
+</div>
 <script>
 const log = document.getElementById('log');
 const inp = document.getElementById('in');
@@ -108,9 +135,12 @@ function add(role, html){
 // 写成 /api/xxx 会打到内核根路由（404），且原来 .catch(()=>({ok:false}))
 // 把错误吞掉只剩「保存失败」。这里把 HTTP 状态 / 非 JSON / 网络错误都变成可读文本。
 async function api(path, opts){
-  const url = 'api/' + String(path).replace(/^\/+/, '');
+  // 轮询 GET 必须禁用缓存：WebView 会缓存相同 URL 的响应，导致思考增量
+  // 一直是第一次的空值（秒数是本地算的所以会涨，看起来像卡住）。
+  let url = 'api/' + String(path).replace(/^\/+/, '');
+  url += (url.indexOf('?') >= 0 ? '&' : '?') + '_t=' + Date.now();
   let res;
-  try { res = await fetch(url, opts); }
+  try { res = await fetch(url, {cache:'no-store', ...(opts||{})}); }
   catch(e){ throw new Error('网络错误：' + (e && e.message ? e.message : e)); }
   const text = await res.text().catch(()=> '');
   let data;
@@ -199,7 +229,7 @@ async function send(){
   try {
     started = await api('chat', {
       method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({text, mode})
+      body: JSON.stringify({text, mode, session_id: curSid})
     });
   } catch(e){ ui.body.innerHTML = '<span class="err">请求失败：'+e.message+'</span>'; return; }
   if (!started.ok){ ui.body.innerHTML = '<span class="err">'+started.error+'</span>'; return; }
@@ -247,8 +277,112 @@ async function send(){
     }
     ui.body.innerHTML = message.replace(/</g,'&lt;') || '<span class="hint">(无文本)</span>';
     cards.forEach(c=> log.appendChild(c));
+    // 会话标题/时间变了，刷新历史抽屉和顶栏标题
+    if (started.session_id) curSid = started.session_id;
+    loadSessions();
   }, 600);
 }
+
+// ---- 多会话管理 ----
+let curSid = null;
+
+function setTitle(t){ document.getElementById('stitle').textContent = t || '新对话'; }
+
+// 把一轮历史渲染进 #log：user 显示文本，assistant 显示正文（尝试结构化再回落）。
+function replay(history){
+  log.innerHTML = '';
+  for (const m of (history || [])){
+    if (!m || typeof m !== 'object') continue;
+    if (m.role === 'user'){
+      add('user', String(m.content||'').replace(/</g,'&lt;'));
+    } else if (m.role === 'assistant' && m.content){
+      const ui = assistantBubble();
+      ui.think.remove();  // 历史里不持久化思考过程
+      const r = renderWork(m.content);
+      if (r){
+        ui.body.textContent = r.message;
+        r.cards.forEach(c=> log.appendChild(c));
+      } else {
+        const c = renderChat(m.content);
+        ui.body.textContent = c.cleaned;
+        c.cards.forEach(card=> log.appendChild(card));
+      }
+    }
+    // 工具调用轮（content 空）跳过，不展示给用户
+  }
+  if (!log.children.length){
+    log.innerHTML = '<p class="hint">说需求，如「画一下 y=x²」。助手会生成脚本，你决定要不要执行。</p>';
+  }
+}
+
+function renderHis(rows, cur){
+  const box = document.getElementById('hislist');
+  box.innerHTML = '';
+  for (const s of (rows || [])){
+    const d = document.createElement('div');
+    d.className = 'hitem' + (s.id === cur ? ' cur' : '');
+    const t = document.createElement('div'); t.className = 'ht'; t.textContent = s.title || '新对话';
+    const meta = document.createElement('div'); meta.className = 'hm';
+    const when = new Date(s.updated*1000).toLocaleString();
+    meta.textContent = when + ' · ' + (s.turns||0) + ' 轮';
+    const del = document.createElement('button'); del.className = 'hdel'; del.textContent = '×'; del.title = '删除';
+    del.onclick = async (e)=>{ e.stopPropagation(); await delSession(s.id); };
+    d.appendChild(t); d.appendChild(meta); d.appendChild(del);
+    d.onclick = ()=> switchSession(s.id);
+    box.appendChild(d);
+  }
+}
+
+async function loadSessions(){
+  let r;
+  try { r = await api('sessions'); } catch(e){ return; }
+  if (!r.ok) return;
+  if (!curSid && r.sessions && r.sessions.length) curSid = r.sessions[0].id;
+  renderHis(r.sessions, curSid);
+  const cur = (r.sessions||[]).find(s=> s.id === curSid);
+  if (cur) setTitle(cur.title);
+}
+
+function openHis(){ document.getElementById('hismask').classList.add('show'); loadSessions(); }
+function closeHis(){ document.getElementById('hismask').classList.remove('show'); }
+
+async function switchSession(id){
+  closeHis();
+  let r;
+  try { r = await api('sessions/'+id); } catch(e){ return; }
+  if (!r.ok) return;
+  curSid = id;
+  setTitle(r.session.title);
+  replay(r.session.history);
+  loadSessions();
+}
+
+async function newSession(){
+  closeHis();
+  let r;
+  try { r = await api('sessions', {method:'POST'}); } catch(e){ return; }
+  if (!r.ok) return;
+  curSid = r.session.id;
+  setTitle(r.session.title);
+  replay([]);
+  loadSessions();
+}
+
+async function delSession(id){
+  let r;
+  try { r = await api('sessions/'+id, {method:'DELETE'}); } catch(e){ return; }
+  if (!r.ok) return;
+  if (id === curSid) curSid = null;
+  await loadSessions();
+  if (!curSid){ await newSession(); }  // 删掉当前会话则新建空白
+}
+
+document.getElementById('histbtn').onclick = openHis;
+document.getElementById('snew').onclick = newSession;
+document.getElementById('hisnew').onclick = newSession;
+document.getElementById('hismask').addEventListener('click', e=>{
+  if (e.target === document.getElementById('hismask')) closeHis();
+});
 
 document.getElementById('send').onclick = send;
 inp.addEventListener('keydown', e=>{ if (e.key==='Enter') send(); });
@@ -303,13 +437,14 @@ document.getElementById('save').onclick = async ()=>{
   }
 };
 
-// 启动：未配 key 时给一条提示，引导进设置
+// 启动：恢复会话列表（自动打开最近一条），未配 key 时给提示
 (async ()=>{
+  await loadSessions();
   const c = await api('config').catch(()=>({config:{}}));
   const cfg = c.config || {};
   const m = document.getElementById('mode'); if (m && cfg.mode) m.value = cfg.mode;
   if (!cfg.has_api_key){
-    add('assistant', '<span class="hint">首次使用请点左下 ⚙ 填写 API Key 等参数，否则请求会失败。</span>');
+    add('assistant', '<span class="hint">首次使用请点 ⚙ 填写 API Key 等参数，否则请求会失败。</span>');
   }
 })();
 

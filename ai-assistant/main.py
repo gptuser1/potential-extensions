@@ -20,6 +20,7 @@ delta.reasoning_content、正文在 delta.content、工具调用按 index 分片
 import os
 import re
 import json
+import time
 import uuid
 import threading
 
@@ -29,6 +30,7 @@ DOC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "doc")
 SCRIPT_DIR = "/home/scripts"          # vfs 共享卷约定目录，repl 与助手同一棵树
 MAX_TURNS = 6                          # agent loop 最大轮数，防 read_doc 死循环
 CONFIG_KEY = "config"                  # ctx.kv 里存配置的键
+SESSIONS_KEY = "sessions"              # ctx.kv 里存多会话的键：{sid: session}
 LLM_CONNECT_TIMEOUT = 10               # 连接超时（秒）
 LLM_READ_TIMEOUT = 120                 # 读取超时（秒）；Qwen3 带 tools+schema 常超 30s
 LLM_MAX_RETRIES = 1                    # 仅对读超时重试（网络抖动），其他错误不重试
@@ -115,6 +117,48 @@ def _save_config(ctx, data):
         raw["api_key"] = str(data["api_key"])
     ctx.kv.set(CONFIG_KEY, raw)
     return _public_config(ctx)
+
+
+# ---------------------------------------------------------------- 多会话
+def _sessions_all(ctx):
+    """读全部会话 {sid: {...}}；任何异常都回空 dict，不让坏数据拖垮扩展。"""
+    try:
+        d = ctx.kv.get(SESSIONS_KEY, {}) or {}
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _sessions_save(ctx, sessions):
+    try:
+        ctx.kv.set(SESSIONS_KEY, sessions)
+        return True
+    except Exception as e:
+        _log(ctx, "保存会话失败：%s" % e)
+        return False
+
+
+def _session_title(text, fallback="新对话"):
+    """用首条用户消息做标题，单行截断到 24 字。"""
+    one = " ".join(str(text or "").split())
+    return (one[:24] + ("…" if len(one) > 24 else "")) if one else fallback
+
+
+def _session_make(sessions, title="新对话", history=None):
+    sid = uuid.uuid4().hex
+    now = time.time()
+    sessions[sid] = {
+        "id": sid, "title": title, "history": history or [],
+        "created": now, "updated": now,
+    }
+    return sid, sessions[sid]
+
+
+def _session_summary(s):
+    history = s.get("history") or []
+    turns = sum(1 for m in history if isinstance(m, dict) and m.get("role") == "user")
+    return {"id": s.get("id"), "title": s.get("title", "新对话"),
+            "updated": s.get("updated", 0), "turns": turns}
 
 
 # 工作模式最终响应的结构化契约：模型不再吐自由文本+```py 代码块，
@@ -493,34 +537,62 @@ def _run_agent(ctx, job, user_text, history):
 
 # ---------------------------------------------------------------- 路由
 def setup(ctx):
-    state = {"history": []}
+    # 多会话存 ctx.kv，重启 App 后历史仍在；首次使用自动建一个空会话。
+    sessions = _sessions_all(ctx)
+    if not sessions:
+        sid, session = _session_make(sessions)
+        _sessions_save(ctx, sessions)
 
     # 路由用仓库约定：ctx.route.post/get(path, handler) 普通注册，非装饰器。
     # handler 入参按名映射——POST body 的 JSON 字段 / 路径参数（{name} 花括号）。
 
-    def chat(text="", mode=None):
+    def chat(text="", mode=None, session_id=None):
         text = (text or "").strip()
         if not text:
             return {"ok": False, "error": "empty text"}
+        all_sessions = _sessions_all(ctx)
+        sid = session_id if session_id in all_sessions else None
+        if sid is None:
+            sid, session = _session_make(all_sessions)
+        else:
+            session = all_sessions[sid]
+        # 首条消息定标题
+        history_in = list(session.get("history") or [])
+        if not any(isinstance(m, dict) and m.get("role") == "user" for m in history_in):
+            session["title"] = _session_title(text)
         # 前端可由下拉临时指定模式（chat/work），缺省用设置项默认值
         mode_override = mode or None
         job_id = uuid.uuid4().hex
         job = {"state": "running", "mode_override": mode_override,
-               "content": "", "reasoning": ""}
+               "content": "", "reasoning": "",
+               "session_id": sid, "history_in": history_in}
         _jobs[job_id] = job
-        hist = list(state["history"])
-        threading.Thread(target=_run_agent, args=(ctx, job, text, hist), daemon=True).start()
-        return {"ok": True, "job_id": job_id}
+        threading.Thread(target=_run_agent, args=(ctx, job, text, history_in), daemon=True).start()
+        return {"ok": True, "job_id": job_id, "session_id": sid}
+
+    def _commit_jobhistory(job):
+        """把已完成 job 的多轮历史写回它所属会话（含标题/更新时间）。"""
+        sid = job.get("session_id")
+        if not sid:
+            return
+        all_sessions = _sessions_all(ctx)
+        session = all_sessions.get(sid)
+        if session is None:
+            return
+        session["history"] = job.get("history", job.get("history_in", []))
+        session["updated"] = time.time()
+        _sessions_save(ctx, all_sessions)
 
     def chat_poll(job_id):
         job = _jobs.get(job_id)
         if not job:
             return {"ok": False, "error": "no such job"}
         if job.get("state") == "done":
-            state["history"] = job.get("history", [])
+            _commit_jobhistory(job)
             return {"ok": True, "state": "done", "reply": job.get("reply", ""),
                     "mode": job.get("mode", "chat"),
-                    "reasoning": job.get("reasoning", "")}
+                    "reasoning": job.get("reasoning", ""),
+                    "session_id": job.get("session_id")}
         if job.get("state") == "error":
             return {"ok": True, "state": "error", "error": job.get("error", ""),
                     "reasoning": job.get("reasoning", "")}
@@ -563,6 +635,51 @@ def setup(ctx):
         cfg = _save_config(ctx, data)
         return {"ok": True, "config": cfg}
 
+    # ---- 会话管理 ----
+    def sessions_list():
+        all_sessions = _sessions_all(ctx)
+        rows = [_session_summary(s) for s in all_sessions.values()]
+        rows.sort(key=lambda r: r.get("updated", 0), reverse=True)
+        return {"ok": True, "sessions": rows}
+
+    def session_new():
+        all_sessions = _sessions_all(ctx)
+        sid, session = _session_make(all_sessions)
+        ok = _sessions_save(ctx, all_sessions)
+        return {"ok": ok, "session": _session_summary(session)} if ok \
+            else {"ok": False, "error": "保存会话失败"}
+
+    def session_get(id):
+        session = _sessions_all(ctx).get(id)
+        if session is None:
+            return {"ok": False, "error": "no such session"}
+        return {"ok": True, "session": {
+            "id": id, "title": session.get("title", "新对话"),
+            "history": session.get("history") or [],
+        }}
+
+    def session_delete(id):
+        all_sessions = _sessions_all(ctx)
+        if id not in all_sessions:
+            return {"ok": False, "error": "no such session"}
+        del all_sessions[id]
+        # 至少保留一个会话，删空了就补一个
+        if not all_sessions:
+            _session_make(all_sessions)
+        ok = _sessions_save(ctx, all_sessions)
+        return {"ok": ok}
+
+    def session_title(id, title=""):
+        all_sessions = _sessions_all(ctx)
+        session = all_sessions.get(id)
+        if session is None:
+            return {"ok": False, "error": "no such session"}
+        title = _session_title(title, fallback=session.get("title", "新对话"))
+        session["title"] = title
+        session["updated"] = time.time()
+        ok = _sessions_save(ctx, all_sessions)
+        return {"ok": ok, "title": title}
+
     # 路由不带 /api 前缀：内核分发 /ext/<id>/api/xxx 时已剥掉 api，
     # 拿 /xxx 来匹配。写成 /api/xxx 会永远匹配不上（404 没有注册）。
     ctx.route.post("/chat", chat)
@@ -571,5 +688,10 @@ def setup(ctx):
     ctx.route.post("/run", run)
     ctx.route.get("/config", config_get)
     ctx.route.post("/config", config_set)
+    ctx.route.get("/sessions", sessions_list)
+    ctx.route.post("/sessions", session_new)
+    ctx.route.get("/sessions/{id}", session_get)
+    ctx.route.delete("/sessions/{id}", session_delete)
+    ctx.route.post("/sessions/{id}/title", session_title)
 
     _log(ctx, "ai-assistant setup done")

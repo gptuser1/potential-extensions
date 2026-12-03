@@ -20,6 +20,7 @@ from urllib.parse import quote
 API = "https://api.github.com"
 UA = "potential-gh-dispatch"
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+OWNER_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 WF_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
 REF_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
 PATH_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
@@ -416,6 +417,40 @@ def setup(ctx):
             "private": bool((body or {}).get("private")),
         }
 
+    def repos(owner=""):
+        """列出 owner 名下的仓库，供前端选择后填回 repo 输入框。"""
+        token, err = _token_or_error(ctx)
+        if err:
+            return err
+        owner = (owner or "").strip().lstrip("@")
+        if not owner or not OWNER_RE.match(owner):
+            return _error(400, "owner 不合法（只允许字母、数字、点、横线、下划线）")
+        body, err = _gh(
+            ctx,
+            "GET",
+            "%s/users/%s/repos?per_page=100&sort=updated&type=owner"
+            % (API, quote(owner, safe="")),
+            token,
+        )
+        if err:
+            return _error(502 if body is None else 400, err)
+        out = []
+        for item in (body if isinstance(body, list) else []):
+            full = item.get("full_name") or ""
+            if not full:
+                continue
+            out.append(
+                {
+                    "full_name": full,
+                    "name": item.get("name") or "",
+                    "private": bool(item.get("private")),
+                    "description": item.get("description") or "",
+                    "updated": (item.get("updated_at") or "")[:10],
+                }
+            )
+        out.sort(key=lambda x: x["full_name"].lower())
+        return {"ok": True, "owner": owner, "repos": out}
+
     def commit(repo="", branch=""):
         token, err = _token_or_error(ctx)
         if err:
@@ -701,6 +736,7 @@ def setup(ctx):
     ctx.route.get("/workflows", workflows)
     ctx.route.get("/branches", branches)
     ctx.route.get("/repo-meta", repo_meta)
+    ctx.route.get("/repos", repos)
     ctx.route.get("/commit", commit)
     ctx.route.get("/workflow-inputs", workflow_inputs)
     ctx.route.post("/dispatch", dispatch)

@@ -116,6 +116,15 @@ details .field{margin-top:10px}
 .wf-name{font-size:13px;font-weight:600}
 .wf-path{color:var(--dim);font-size:11px;margin-top:2px;overflow-wrap:anywhere}
 .wf-state{float:right;color:var(--dim);font-size:10.5px;margin-left:8px}
+.repo-search{display:flex;gap:8px;margin-bottom:12px}
+.repo-search .field{flex:1;min-width:0;margin-bottom:0}
+.repo-search .btn{align-self:flex-end}
+.repo-item{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px;cursor:pointer}
+.repo-item:hover{border-color:rgba(35,134,54,.55)}
+.repo-name{font-size:13px;font-weight:600;overflow-wrap:anywhere}
+.repo-name .priv{color:var(--warn);font-size:10.5px;font-weight:400;margin-left:6px}
+.repo-desc{color:var(--dim);font-size:11px;margin-top:3px;overflow-wrap:anywhere}
+.repo-upd{color:var(--dim);font-size:10.5px;margin-top:3px}
 </style>
 </head>
 <body>
@@ -136,6 +145,7 @@ details .field{margin-top:10px}
         <label class="flabel">owner/repo 或 GitHub 链接</label>
         <input id="repo" placeholder="gptuser1/potential" autocapitalize="off" spellcheck="false">
       </div>
+      <button class="btn" id="pick-repo">选仓库</button>
       <button class="btn" id="load-btn">加载</button>
     </div>
     <div id="branch-row" hidden style="margin-top:10px">
@@ -207,11 +217,30 @@ details .field{margin-top:10px}
   </div>
 </div>
 
+<div class="modal-overlay" id="repo-modal">
+  <div class="modal">
+    <div class="modal-head">
+      <span>选择仓库</span>
+      <button class="modal-close" id="repo-close">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="repo-search">
+        <div class="field">
+          <label class="flabel">owner（用户或组织）</label>
+          <input id="repo-owner" placeholder="gptuser1" autocapitalize="off" spellcheck="false">
+        </div>
+        <button class="btn small" id="repo-list-btn">列出</button>
+      </div>
+      <div id="repo-list"></div>
+    </div>
+  </div>
+</div>
+
 <script>
 const $ = id => document.getElementById(id);
 const S = {
   repo: '', branch: '', workflows: [], workflow: null, workflowPath: '',
-  inputs: [], presets: [], runs: [], currentRun: null,
+  inputs: [], presets: [], runs: [], currentRun: null, repos: [],
   beforeIds: new Set(), tracking: false, pollTimer: null, pollCount: 0,
   pendingInputs: null,
 };
@@ -345,6 +374,56 @@ function openWorkflowModal(){
   $('wf-modal').classList.add('on');
 }
 function closeWorkflowModal(){ $('wf-modal').classList.remove('on'); }
+
+function openRepoModal(){
+  const cur = parseRepo($('repo').value);
+  if(cur) $('repo-owner').value = cur.split('/')[0];
+  $('repo-modal').classList.add('on');
+  if($('repo-owner').value.trim()) listRepos();
+}
+function closeRepoModal(){ $('repo-modal').classList.remove('on'); }
+
+function renderRepoList(){
+  const box = $('repo-list');
+  if(!S.repos.length){
+    box.innerHTML = '<div class="empty">没有找到仓库，换个 owner 试试</div>';
+    return;
+  }
+  box.innerHTML = S.repos.map(r =>
+    `<div class="repo-item" data-repo="${esc(r.full_name)}">` +
+      `<div class="repo-name">${esc(r.full_name)}` +
+        (r.private ? '<span class="priv">私有</span>' : '') + `</div>` +
+      (r.description ? `<div class="repo-desc">${esc(r.description)}</div>` : '') +
+      (r.updated ? `<div class="repo-upd">更新 ${esc(r.updated)}</div>` : '') +
+      `</div>`
+  ).join('');
+  box.querySelectorAll('.repo-item').forEach(el => {
+    el.onclick = () => {
+      const full = el.dataset.repo;
+      $('repo').value = full;
+      closeRepoModal();
+      flash('已选择 ' + full + '，点「加载」继续', 'ok');
+    };
+  });
+}
+
+async function listRepos(){
+  const owner = ($('repo-owner').value || '').trim().replace(/^@/, '');
+  if(!owner){ flash('请输入 owner', 'warn'); return; }
+  const btn = $('repo-list-btn');
+  busy(btn, true, '列出中…');
+  $('repo-list').innerHTML = '<p class="muted">加载中…</p>';
+  try{
+    const d = await api('api/repos?owner=' + encodeURIComponent(owner));
+    S.repos = d.repos || [];
+    renderRepoList();
+  }catch(e){
+    S.repos = [];
+    $('repo-list').innerHTML = '<div class="empty">列出失败：' + esc(e.message) + '</div>';
+  }finally{
+    busy(btn, false, '列出');
+  }
+}
 
 async function selectWorkflow(wf, inputs){
   S.workflow = wf;
@@ -779,6 +858,11 @@ async function loadState(){
 
 $('load-btn').onclick = () => loadRepo();
 $('save-config').onclick = saveConfig;
+$('pick-repo').onclick = openRepoModal;
+$('repo-close').onclick = closeRepoModal;
+$('repo-modal').onclick = ev => { if(ev.target === $('repo-modal')) closeRepoModal(); };
+$('repo-list-btn').onclick = listRepos;
+$('repo-owner').addEventListener('keydown', ev => { if(ev.key === 'Enter') listRepos(); });
 $('pick-wf').onclick = openWorkflowModal;
 $('wf-box').onclick = openWorkflowModal;
 $('wf-close').onclick = closeWorkflowModal;

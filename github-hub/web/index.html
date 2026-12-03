@@ -172,16 +172,6 @@ details .field{margin-top:10px}
         <input id="repo" placeholder="gptuser1/potential" autocapitalize="off" spellcheck="false">
       </div>
       <button class="btn" id="pick-repo">选仓库</button>
-      <button class="btn" id="load-btn">加载</button>
-    </div>
-    <div id="branch-row" hidden style="margin-top:10px">
-      <div class="row">
-        <div class="field">
-          <label class="flabel">分支 / ref</label>
-          <select id="branch"></select>
-        </div>
-      </div>
-      <div class="commit" id="commit-info"></div>
     </div>
     <details id="token-box">
       <summary>Token / 默认配置</summary>
@@ -215,6 +205,17 @@ details .field{margin-top:10px}
 
   <!-- Workflow 触发 tab -->
   <div id="tab-wf" hidden>
+  <section class="panel">
+    <div class="panel-title"><span>加载工作流</span></div>
+    <div class="row">
+      <div class="field">
+        <label class="flabel">分支 / ref</label>
+        <select id="branch"><option value="">加载仓库后可选</option></select>
+      </div>
+      <button class="btn" id="load-btn" style="margin-bottom:0">加载工作流</button>
+    </div>
+    <div class="commit" id="commit-info"></div>
+  </section>
   <section class="panel" id="wf-panel" hidden>
     <div class="panel-title">
       <span>工作流</span>
@@ -292,6 +293,7 @@ const S = {
   inputs: [], presets: [], runs: [], currentRun: null, repos: [],
   beforeIds: new Set(), tracking: false, pollTimer: null, pollCount: 0,
   pendingInputs: null, mirror: 'https://gh-proxy.com/', releases: [], tab: 'release',
+  wfLoaded: false, tokenSet: false,
 };
 
 function esc(s){
@@ -364,7 +366,6 @@ function renderBranches(meta, branchData, preferred){
   let value = preferred && names.includes(preferred) ? preferred : fallback;
   if(value && !names.includes(value)) names.unshift(value);
   if(!names.length) names.push(fallback);
-  $('branch-row').hidden = false;
   const sel = $('branch');
   sel.innerHTML = names.map(name =>
     `<option value="${esc(name)}"${name === value ? ' selected' : ''}>${esc(name)}</option>`
@@ -450,8 +451,9 @@ function renderRepoList(){
     el.onclick = () => {
       const full = el.dataset.repo;
       $('repo').value = full;
+      S.wfLoaded = false;
       closeRepoModal();
-      flash('已选择 ' + full + '，点「加载」继续', 'ok');
+      flash('已选择 ' + full + (S.tab === 'wf' ? '，点「加载工作流」继续' : '，点「列出 Release」继续'), 'ok');
     };
   });
 }
@@ -876,10 +878,9 @@ async function saveConfig(){
     $('token-box').open = false;
     flash(d.message || '配置已保存', 'ok');
     setTokenBadge(true);
-    await loadRepo({
-      workflow: S.workflow ? S.workflow.filename : '',
-      ref: S.branch || 'main',
-    });
+    S.tokenSet = true;
+    S.wfLoaded = false;
+    S.workflows = [];
   }catch(e){
     flash(e.message, 'err');
   }finally{
@@ -900,6 +901,15 @@ function switchTab(name){
   $('tab-release').hidden = (name !== 'release');
   $('tab-wf').hidden = (name !== 'wf');
   flash('');
+  if(name === 'wf' && !S.wfLoaded) maybeLoadWorkflow();
+}
+
+async function maybeLoadWorkflow(){
+  if(S.wfLoaded) return;
+  const repo = parseRepo($('repo').value);
+  if(!repo || !S.tokenSet) return;      // 没仓库或没 token，静默等用户操作
+  S.wfLoaded = true;                    // 抢占标志，避免并发重复加载
+  await loadRepo();
 }
 
 function updateMirrorPreview(){
@@ -1000,18 +1010,18 @@ async function loadState(){
     S.mirror = d.mirror || 'https://gh-proxy.com/';
     $('mirror').value = S.mirror;
     updateMirrorPreview();
-    if(d.repo && d.token_set){
-      await loadRepo({workflow: d.workflow, ref: d.ref});
-    }else if(!d.token_set){
+    S.tokenSet = Boolean(d.token_set);
+    S.wfLoaded = false;
+    if(!d.token_set){
       $('token-box').open = true;
-      flash('先展开 Token 设置并保存 PAT，再加载仓库。', 'warn');
+      flash('先展开 Token 设置并保存 PAT。', 'warn');
     }
   }catch(e){
     flash(e.message, 'err');
   }
 }
 
-$('load-btn').onclick = () => loadRepo();
+$('load-btn').onclick = async () => { S.wfLoaded = true; await loadRepo(); };
 $('save-config').onclick = saveConfig;
 $('pick-repo').onclick = openRepoModal;
 $('repo-close').onclick = closeRepoModal;
@@ -1025,7 +1035,9 @@ $('wf-modal').onclick = ev => { if(ev.target === $('wf-modal')) closeWorkflowMod
 $('fire-btn').onclick = fire;
 $('save-preset').onclick = savePreset;
 $('refresh-runs').onclick = refreshRuns;
-$('repo').addEventListener('keydown', ev => { if(ev.key === 'Enter') loadRepo(); });
+$('repo').addEventListener('keydown', ev => {
+  if(ev.key === 'Enter'){ if(S.tab === 'wf') loadRepo(); else loadReleases(); }
+});
 document.querySelectorAll('.tab').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
 $('refresh-rel').onclick = loadReleases;
 $('save-mirror').onclick = saveMirror;

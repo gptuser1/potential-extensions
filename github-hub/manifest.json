@@ -1,7 +1,7 @@
 {
   "id": "github-hub",
   "name": "GitHub 工具集",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "entry": "main",
   "permissions": [
     "net"

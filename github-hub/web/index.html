@@ -1,0 +1,1042 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<base href="/ext/github-hub/">
+<title>GitHub 工具集</title>
+<style>
+:root{
+  --bg:#0B0D10; --panel:#151A20; --line:#252C35; --text:#E8ECF2;
+  --dim:#7F8B99; --accent:#238636; --ok:#3DDC84; --err:#FF5C5C;
+  --warn:#FFB020; --link:#6CB6FF;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+html,body{margin:0;background:var(--bg);color:var(--text)}
+body{font:15px/1.5 -apple-system,"Noto Sans SC","PingFang SC",system-ui,sans-serif;
+  padding:0 0 calc(30px + env(safe-area-inset-bottom));overscroll-behavior-y:contain}
+header{padding:18px 14px 4px}
+h1{margin:0;font-size:21px}
+.sub{margin:3px 0 0;color:var(--dim);font-size:12px}
+main{padding:8px 14px 0;display:flex;flex-direction:column;gap:12px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+.panel-title{display:flex;align-items:center;justify-content:space-between;gap:8px;
+  margin:0 0 10px;font-size:14px;font-weight:600}
+.panel-title .right{display:flex;gap:6px;align-items:center}
+.field{display:flex;flex-direction:column;gap:5px;margin-bottom:10px}
+.flabel{font-size:11.5px;color:var(--dim)}
+.field input,.field select,.field textarea{
+  font:13px/1.4 ui-monospace,Menlo,monospace;background:#0E1216;color:var(--text);
+  border:1px solid var(--line);border-radius:10px;padding:10px 12px;outline:none;width:100%}
+.field input:focus,.field select:focus{border-color:var(--accent)}
+.row{display:flex;gap:8px;align-items:flex-end}
+.row .field{flex:1;min-width:0;margin-bottom:0}
+.btn{font:inherit;min-height:42px;padding:0 14px;border-radius:11px;cursor:pointer;
+  border:1px solid var(--line);background:#1B2129;color:var(--text);font-weight:600}
+.btn.primary{background:rgba(35,134,54,.16);border-color:rgba(35,134,54,.5);color:#7EE2A8}
+.btn.small{min-height:34px;padding:0 11px;font-size:13px;border-radius:9px}
+.btn:disabled{opacity:.45;cursor:default}
+.badge{display:inline-block;font-size:11px;padding:2px 8px;border-radius:99px;
+  border:1px solid var(--line);color:var(--dim);font-weight:400}
+.badge.set{color:var(--ok);border-color:rgba(61,220,132,.4)}
+#flash{margin:0 14px 2px;padding:10px 13px;border-radius:11px;font-size:13px;
+  border:1px solid var(--line);background:var(--panel);white-space:pre-wrap}
+#flash.ok{color:var(--ok);border-color:rgba(61,220,132,.4)}
+#flash.err{color:var(--err);border-color:rgba(255,92,92,.4)}
+#flash.warn{color:var(--warn);border-color:rgba(255,176,32,.4)}
+#flash:empty{display:none}
+.muted{color:var(--dim);font-size:12px;margin:0}
+.commit{color:var(--dim);font-size:11.5px;margin-top:6px;overflow-wrap:anywhere}
+.commit a{color:var(--link);text-decoration:none}
+details{border-top:1px solid var(--line);margin-top:12px;padding-top:10px}
+summary{cursor:pointer;color:var(--dim);font-size:12.5px;user-select:none}
+details .field{margin-top:10px}
+.wf-box{display:flex;align-items:center;gap:8px;padding:10px 12px;border:1px dashed var(--line);
+  border-radius:10px;cursor:pointer}
+.wf-box .name{font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wf-box .path{color:var(--dim);font-size:11px;margin-left:auto;flex-shrink:0}
+.input-desc{color:var(--dim);font-size:11px;margin-top:2px}
+.req{color:var(--err);margin-left:3px}
+.actions{display:flex;gap:8px;margin-top:12px}
+.actions .btn{flex:1}
+.chips{display:flex;flex-wrap:wrap;gap:7px}
+.chip{display:inline-flex;align-items:center;gap:6px;max-width:100%;
+  padding:6px 9px;border:1px solid var(--line);border-radius:99px;background:#10151B;
+  font-size:12px;cursor:pointer}
+.chip .label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:240px}
+.chip .del{color:var(--dim);padding:0 2px;font-size:14px;line-height:1}
+.runs{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px}
+.run-item{display:flex;gap:9px;align-items:center;border:1px solid var(--line);
+  border-radius:11px;padding:10px 12px;cursor:pointer}
+.run-item.active{border-color:rgba(76,141,255,.55);background:rgba(76,141,255,.08)}
+.run-main{min-width:0;flex:1}
+.run-title{font-size:13px;font-weight:600}
+.run-meta{color:var(--dim);font-size:11px;font-family:ui-monospace,Menlo,monospace;margin-top:2px}
+.run-link{color:var(--link);text-decoration:none;font-size:15px;padding:4px;flex-shrink:0}
+.dot{width:8px;height:8px;border-radius:50%;flex:0 0 auto;background:var(--dim)}
+.dot.success{background:var(--ok)}
+.dot.failure,.dot.error{background:var(--err)}
+.dot.running,.dot.queued{background:var(--warn)}
+.empty{color:var(--dim);font-size:12px;padding:8px 2px}
+.run-card{border:1px solid var(--line);border-radius:11px;padding:12px;margin-bottom:10px}
+.run-card .top{display:flex;justify-content:space-between;gap:10px;align-items:center}
+.run-card .state{font-size:13px;font-weight:600}
+.run-card .meta{color:var(--dim);font-size:11.5px;margin-top:5px;overflow-wrap:anywhere}
+.run-card a{color:var(--link);text-decoration:none}
+.jobs{display:flex;flex-direction:column;gap:7px}
+.job{border:1px solid var(--line);border-radius:10px;padding:9px 11px;cursor:pointer}
+.job.active{border-color:rgba(76,141,255,.55)}
+.job-head{display:flex;gap:7px;align-items:center;font-size:12.5px}
+.job-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.job-state{color:var(--dim);font-size:11px;flex-shrink:0}
+.steps{margin:6px 0 0;padding:0 0 0 16px;color:var(--dim);font-size:11px}
+.steps li{margin:2px 0}
+.log-title{font-size:12.5px;font-weight:600;margin:10px 0 6px;color:var(--dim)}
+.log-box{margin:0;background:#080A0D;border:1px solid var(--line);border-radius:10px;
+  padding:10px;max-height:55vh;overflow:auto;font:11px/1.5 ui-monospace,Menlo,monospace;
+  white-space:pre-wrap;overflow-wrap:anywhere}
+.log-line{min-height:1.5em}
+.log-ts{color:var(--dim)}
+.log-error{color:#FF8080}
+.log-warning{color:var(--warn)}
+.log-notice{color:var(--link)}
+.modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,.62);display:none;
+  align-items:center;justify-content:center;padding:18px;z-index:20}
+.modal-overlay.on{display:flex}
+.modal{width:100%;max-width:520px;max-height:72vh;display:flex;flex-direction:column;
+  background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.modal-head{display:flex;align-items:center;justify-content:space-between;padding:13px 16px;
+  border-bottom:1px solid var(--line);font-weight:600}
+.modal-close{background:none;border:0;color:var(--dim);font-size:18px;cursor:pointer;padding:2px 6px}
+.modal-body{overflow-y:auto;padding:10px 14px 14px}
+.wf-item{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px;cursor:pointer}
+.wf-item.selected{border-color:rgba(35,134,54,.6);background:rgba(35,134,54,.08)}
+.wf-name{font-size:13px;font-weight:600}
+.wf-path{color:var(--dim);font-size:11px;margin-top:2px;overflow-wrap:anywhere}
+.wf-state{float:right;color:var(--dim);font-size:10.5px;margin-left:8px}
+.repo-search{display:flex;gap:8px;margin-bottom:12px}
+.repo-search .field{flex:1;min-width:0;margin-bottom:0}
+.repo-search .btn{align-self:flex-end}
+.repo-item{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px;cursor:pointer}
+.repo-item:hover{border-color:rgba(35,134,54,.55)}
+.repo-name{font-size:13px;font-weight:600;overflow-wrap:anywhere}
+.repo-name .priv{color:var(--warn);font-size:10.5px;font-weight:400;margin-left:6px}
+.repo-desc{color:var(--dim);font-size:11px;margin-top:3px;overflow-wrap:anywhere}
+.repo-upd{color:var(--dim);font-size:10.5px;margin-top:3px}
+.tabs{display:flex;gap:6px;margin:2px 14px 0;border-bottom:1px solid var(--line)}
+.tab{flex:none;padding:10px 16px;font-size:13.5px;font-weight:600;color:var(--dim);
+  border:none;border-bottom:2px solid transparent;background:none;cursor:pointer}
+.tab.on{color:var(--text);border-bottom-color:var(--accent)}
+.mirror-row{display:flex;gap:6px;align-items:center}
+.mirror-row input{flex:1;min-width:0}
+.rel-card{border:1px solid var(--line);border-radius:11px;padding:12px;margin-bottom:10px;background:#10151A}
+.rel-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.rel-tag{font-weight:700;font-size:14px;overflow-wrap:anywhere}
+.rel-date{color:var(--dim);font-size:11px;margin-left:auto}
+.rel-badge{font-size:10px;padding:1px 6px;border-radius:99px;border:1px solid var(--warn);color:var(--warn)}
+.rel-body{margin:8px 0 0;color:var(--dim);font-size:11.5px;white-space:pre-wrap;
+  max-height:140px;overflow:auto}
+.asset{display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+.asset:first-child{border-top:none}
+.asset-nm{font:12px/1.4 ui-monospace,Menlo,monospace;overflow-wrap:anywhere;flex:1;min-width:120px}
+.asset-meta{color:var(--dim);font-size:10.5px;white-space:nowrap}
+.dl{font-size:12px;font-weight:600;color:var(--ok);text-decoration:none;border:1px solid rgba(61,220,132,.4);
+  border-radius:8px;padding:5px 10px;white-space:nowrap}
+.dl:active{background:rgba(61,220,132,.12)}
+.empty{color:var(--dim);font-size:12.5px;text-align:center;padding:18px 0}
+</style>
+</head>
+<body>
+<header>
+  <h1>GitHub 工具集</h1>
+  <p class="sub">基于 GitHub API：Release 下载 · Actions 工作流</p>
+</header>
+<div class="tabs">
+  <button class="tab on" data-tab="release">Release 下载</button>
+  <button class="tab" data-tab="wf">Workflow 触发</button>
+</div>
+<div id="flash"></div>
+
+<main>
+  <!-- 仓库与 Token：两个 tab 共用 -->
+  <section class="panel">
+    <div class="panel-title">
+      <span>仓库</span>
+      <span class="right"><span id="token-badge" class="badge">Token 未设置</span></span>
+    </div>
+    <div class="row">
+      <div class="field">
+        <label class="flabel">owner/repo 或 GitHub 链接</label>
+        <input id="repo" placeholder="gptuser1/potential" autocapitalize="off" spellcheck="false">
+      </div>
+      <button class="btn" id="pick-repo">选仓库</button>
+      <button class="btn" id="load-btn">加载</button>
+    </div>
+    <div id="branch-row" hidden style="margin-top:10px">
+      <div class="row">
+        <div class="field">
+          <label class="flabel">分支 / ref</label>
+          <select id="branch"></select>
+        </div>
+      </div>
+      <div class="commit" id="commit-info"></div>
+    </div>
+    <details id="token-box">
+      <summary>Token / 默认配置</summary>
+      <div class="field">
+        <label class="flabel">GitHub Token（留空则保持不变）</label>
+        <input id="token" type="password" placeholder="ghp_…" autocapitalize="off" spellcheck="false">
+      </div>
+      <button class="btn small" id="save-config">保存 Token 与默认配置</button>
+    </details>
+  </section>
+
+  <!-- Release 下载 tab -->
+  <div id="tab-release">
+    <section class="panel">
+      <div class="panel-title">
+        <span>Release 下载</span>
+        <span class="right"><button class="btn small" id="refresh-rel">列出 Release</button></span>
+      </div>
+      <div class="field">
+        <label class="flabel">下载镜像前缀（拼在正常下载地址前）</label>
+        <div class="mirror-row">
+          <input id="mirror" placeholder="https://gh-proxy.com/" autocapitalize="off" spellcheck="false">
+          <button class="btn small" id="reset-mirror">默认</button>
+          <button class="btn small" id="save-mirror">保存</button>
+        </div>
+      </div>
+      <p class="muted" id="mirror-preview">当前前缀：—</p>
+      <div id="rel-list" style="margin-top:12px"><div class="empty">输入 owner/repo 后点「列出 Release」</div></div>
+    </section>
+  </div>
+
+  <!-- Workflow 触发 tab -->
+  <div id="tab-wf" hidden>
+  <section class="panel" id="wf-panel" hidden>
+    <div class="panel-title">
+      <span>工作流</span>
+      <button class="btn small" id="pick-wf">选择</button>
+    </div>
+    <div class="wf-box" id="wf-box">
+      <span class="name" id="wf-name">未选择</span>
+      <span class="path" id="wf-path"></span>
+    </div>
+    <div id="inputs" style="margin-top:12px"></div>
+    <div class="actions">
+      <button class="btn primary" id="fire-btn">触发工作流</button>
+      <button class="btn" id="save-preset">保存为预设</button>
+    </div>
+  </section>
+
+  <section class="panel" id="presets-panel" hidden>
+    <div class="panel-title"><span>已保存预设</span></div>
+    <div class="chips" id="presets"></div>
+  </section>
+
+  <section class="panel" id="runs-panel" hidden>
+    <div class="panel-title">
+      <span>最近运行</span>
+      <span class="right"><button class="btn small" id="refresh-runs">刷新</button></span>
+    </div>
+    <div id="run-card"></div>
+    <ul class="runs" id="runs"></ul>
+  </section>
+
+  <section class="panel" id="jobs-panel" hidden>
+    <div class="panel-title"><span>Jobs</span></div>
+    <div class="jobs" id="jobs"></div>
+    <div id="log-section" hidden>
+      <div class="log-title" id="log-title"></div>
+      <pre class="log-box" id="log-box"></pre>
+    </div>
+  </section>
+  </div><!-- /tab-wf -->
+</main>
+
+<div class="modal-overlay" id="wf-modal">
+  <div class="modal">
+    <div class="modal-head">
+      <span>选择工作流</span>
+      <button class="modal-close" id="wf-close">✕</button>
+    </div>
+    <div class="modal-body" id="wf-list"></div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="repo-modal">
+  <div class="modal">
+    <div class="modal-head">
+      <span>选择仓库</span>
+      <button class="modal-close" id="repo-close">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="repo-search">
+        <div class="field">
+          <label class="flabel">owner（用户或组织）</label>
+          <input id="repo-owner" placeholder="gptuser1" autocapitalize="off" spellcheck="false">
+        </div>
+        <button class="btn small" id="repo-list-btn">列出</button>
+      </div>
+      <div id="repo-list"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const S = {
+  repo: '', branch: '', workflows: [], workflow: null, workflowPath: '',
+  inputs: [], presets: [], runs: [], currentRun: null, repos: [],
+  beforeIds: new Set(), tracking: false, pollTimer: null, pollCount: 0,
+  pendingInputs: null, mirror: 'https://gh-proxy.com/', releases: [], tab: 'release',
+};
+
+function esc(s){
+  return String(s ?? '').replace(/[&<>"']/g, c =>
+    ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function flash(msg, kind){
+  const el = $('flash');
+  el.textContent = msg || '';
+  el.className = kind || '';
+}
+
+function busy(btn, on, text){
+  if(!btn) return;
+  btn.disabled = on;
+  if(text) btn.textContent = text;
+}
+
+async function api(path, opt = {}){
+  const r = await fetch(path, {
+    headers: {'Content-Type': 'application/json'},
+    ...opt,
+  });
+  const d = await r.json().catch(() => ({ok: false, error: 'HTTP ' + r.status}));
+  if(!r.ok || d.ok === false) throw new Error(d.error || ('HTTP ' + r.status));
+  return d;
+}
+
+function parseRepo(input){
+  input = String(input || '').trim();
+  if(!input) return null;
+  const m = input.match(/github\.com[:/]([^/\s]+)\/([^/\s.#]+)(?:\.git)?/i);
+  if(m) return m[1] + '/' + m[2];
+  if(/^[\w.-]+\/[\w.-]+$/.test(input)) return input;
+  return null;
+}
+
+function runText(run){
+  const status = run.status || '';
+  const conclusion = run.conclusion || '';
+  if(status === 'queued') return '排队中';
+  if(status === 'in_progress') return '运行中';
+  if(status === 'completed'){
+    if(conclusion === 'success') return '成功';
+    if(conclusion === 'failure') return '失败';
+    if(conclusion === 'cancelled') return '已取消';
+    if(conclusion === 'skipped') return '已跳过';
+    return conclusion || '已完成';
+  }
+  return status || '未知';
+}
+
+function runClass(run){
+  if(run.status === 'queued' || run.status === 'in_progress') return 'running';
+  if(run.conclusion === 'success') return 'success';
+  if(run.conclusion === 'failure') return 'failure';
+  return '';
+}
+
+function setTokenBadge(set){
+  const el = $('token-badge');
+  el.textContent = set ? 'Token 已设置' : 'Token 未设置';
+  el.className = 'badge' + (set ? ' set' : '');
+}
+
+function renderBranches(meta, branchData, preferred){
+  const names = (branchData.branches || []).map(x => x.name).filter(Boolean);
+  const fallback = meta.default_branch || 'main';
+  let value = preferred && names.includes(preferred) ? preferred : fallback;
+  if(value && !names.includes(value)) names.unshift(value);
+  if(!names.length) names.push(fallback);
+  $('branch-row').hidden = false;
+  const sel = $('branch');
+  sel.innerHTML = names.map(name =>
+    `<option value="${esc(name)}"${name === value ? ' selected' : ''}>${esc(name)}</option>`
+  ).join('');
+  S.branch = value;
+  sel.onchange = () => {
+    S.branch = sel.value;
+    loadCommit(S.branch);
+    refreshRuns();
+  };
+  loadCommit(S.branch);
+}
+
+async function loadCommit(branch){
+  const box = $('commit-info');
+  if(!S.repo || !branch){ box.textContent = ''; return; }
+  try{
+    const d = await api('api/commit?repo=' + encodeURIComponent(S.repo) +
+      '&branch=' + encodeURIComponent(branch));
+    const c = d.commit;
+    if(!c || !c.sha){ box.textContent = ''; return; }
+    box.innerHTML = `最新 ${esc(c.message)} · ` +
+      `<a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.sha.slice(0, 7))}</a>` +
+      (c.author ? ' · ' + esc(c.author) : '') +
+      (c.date ? ' · ' + esc(c.date.slice(0, 10)) : '');
+  }catch(e){
+    box.textContent = '';
+  }
+}
+
+function renderWorkflowList(){
+  const box = $('wf-list');
+  if(!S.workflows.length){
+    box.innerHTML = '<div class="empty">该仓库没有可用的 workflow</div>';
+    return;
+  }
+  box.innerHTML = S.workflows.map(w => {
+    const active = S.workflow && S.workflow.filename === w.filename;
+    return `<div class="wf-item${active ? ' selected' : ''}" data-file="${esc(w.filename)}">` +
+      `<span class="wf-state">${esc(w.state || '')}</span>` +
+      `<div class="wf-name">${esc(w.name || w.filename)}</div>` +
+      `<div class="wf-path">${esc(w.path || '')}</div>` +
+      `</div>`;
+  }).join('');
+  box.querySelectorAll('.wf-item').forEach(el => {
+    el.onclick = () => {
+      const wf = S.workflows.find(x => x.filename === el.dataset.file);
+      closeWorkflowModal();
+      if(wf) selectWorkflow(wf);
+    };
+  });
+}
+
+function openWorkflowModal(){
+  if(!S.workflows.length){ flash('先加载仓库的工作流', 'warn'); return; }
+  $('wf-modal').classList.add('on');
+}
+function closeWorkflowModal(){ $('wf-modal').classList.remove('on'); }
+
+function openRepoModal(){
+  const cur = parseRepo($('repo').value);
+  if(cur) $('repo-owner').value = cur.split('/')[0];
+  $('repo-modal').classList.add('on');
+  if($('repo-owner').value.trim()) listRepos();
+}
+function closeRepoModal(){ $('repo-modal').classList.remove('on'); }
+
+function renderRepoList(){
+  const box = $('repo-list');
+  if(!S.repos.length){
+    box.innerHTML = '<div class="empty">没有找到仓库，换个 owner 试试</div>';
+    return;
+  }
+  box.innerHTML = S.repos.map(r =>
+    `<div class="repo-item" data-repo="${esc(r.full_name)}">` +
+      `<div class="repo-name">${esc(r.full_name)}` +
+        (r.private ? '<span class="priv">私有</span>' : '') + `</div>` +
+      (r.description ? `<div class="repo-desc">${esc(r.description)}</div>` : '') +
+      (r.updated ? `<div class="repo-upd">更新 ${esc(r.updated)}</div>` : '') +
+      `</div>`
+  ).join('');
+  box.querySelectorAll('.repo-item').forEach(el => {
+    el.onclick = () => {
+      const full = el.dataset.repo;
+      $('repo').value = full;
+      closeRepoModal();
+      flash('已选择 ' + full + '，点「加载」继续', 'ok');
+    };
+  });
+}
+
+async function listRepos(){
+  const owner = ($('repo-owner').value || '').trim().replace(/^@/, '');
+  if(!owner){ flash('请输入 owner', 'warn'); return; }
+  const btn = $('repo-list-btn');
+  busy(btn, true, '列出中…');
+  $('repo-list').innerHTML = '<p class="muted">加载中…</p>';
+  try{
+    const d = await api('api/repos?owner=' + encodeURIComponent(owner));
+    S.repos = d.repos || [];
+    renderRepoList();
+  }catch(e){
+    S.repos = [];
+    $('repo-list').innerHTML = '<div class="empty">列出失败：' + esc(e.message) + '</div>';
+  }finally{
+    busy(btn, false, '列出');
+  }
+}
+
+async function selectWorkflow(wf, inputs){
+  S.workflow = wf;
+  S.workflowPath = wf.path || '';
+  $('wf-name').textContent = wf.name || wf.filename;
+  $('wf-path').textContent = wf.path || '';
+  $('wf-panel').hidden = false;
+  renderWorkflowList();
+  $('inputs').innerHTML = '<p class="muted">加载参数定义…</p>';
+  try{
+    const d = await api('api/workflow-inputs?repo=' + encodeURIComponent(S.repo) +
+      '&path=' + encodeURIComponent(S.workflowPath));
+    S.inputs = d.inputs || [];
+  }catch(e){
+    S.inputs = [];
+    $('inputs').innerHTML = '<p class="muted">参数读取失败：' + esc(e.message) + '；仍可直接触发。</p>';
+  }
+  if(S.inputs.length) renderInputs();
+  else if(!$('inputs').innerHTML.includes('参数读取失败')){
+    $('inputs').innerHTML = '<p class="muted">该工作流没有声明 workflow_dispatch inputs，可直接触发。</p>';
+  }
+  if(inputs) applyInputs(inputs);
+  if(S.pendingInputs){ applyInputs(S.pendingInputs); S.pendingInputs = null; }
+  refreshRuns();
+}
+
+function renderInputs(){
+  $('inputs').innerHTML = S.inputs.map(inp => {
+    const name = esc(inp.name);
+    const req = inp.required ? '<span class="req">*</span>' : '';
+    const desc = inp.description ? `<div class="input-desc">${esc(inp.description)}</div>` : '';
+    let control;
+    if(inp.type === 'boolean'){
+      const yes = String(inp.default) === 'true';
+      control = `<select data-input="${name}">` +
+        `<option value="false"${yes ? '' : ' selected'}>false</option>` +
+        `<option value="true"${yes ? ' selected' : ''}>true</option>` +
+        `</select>`;
+    }else if(inp.type === 'choice' && Array.isArray(inp.options) && inp.options.length){
+      control = `<select data-input="${name}">` + inp.options.map(opt =>
+        `<option value="${esc(opt)}"${String(opt) === String(inp.default) ? ' selected' : ''}>${esc(opt)}</option>`
+      ).join('') + `</select>`;
+    }else{
+      control = `<input type="text" data-input="${name}" value="${esc(inp.default)}" ` +
+        `placeholder="${inp.required ? '必填' : '可选'}" autocapitalize="off" spellcheck="false">`;
+    }
+    return `<label class="field"><span class="flabel">${name}${req}</span>${control}${desc}</label>`;
+  }).join('');
+}
+
+function inputElement(name){
+  return Array.from($('inputs').querySelectorAll('[data-input]'))
+    .find(el => el.dataset.input === name) || null;
+}
+
+function applyInputs(values){
+  if(!values || typeof values !== 'object') return;
+  Object.keys(values).forEach(key => {
+    const el = inputElement(key);
+    if(el) el.value = String(values[key]);
+  });
+}
+
+function collectInputs(){
+  const out = {};
+  $('inputs').querySelectorAll('[data-input]').forEach(el => {
+    out[el.dataset.input] = el.value;
+  });
+  return out;
+}
+
+function validateInputs(){
+  for(const inp of S.inputs){
+    if(!inp.required || inp.type === 'boolean') continue;
+    const el = inputElement(inp.name);
+    if(!el || !String(el.value).trim()){
+      flash('请填写必填参数：' + inp.name, 'err');
+      if(el) el.focus();
+      return false;
+    }
+  }
+  return true;
+}
+
+function runsUrl(count){
+  return 'api/runs?repo=' + encodeURIComponent(S.repo) +
+    '&workflow=' + encodeURIComponent(S.workflow ? S.workflow.filename : '') +
+    '&count=' + encodeURIComponent(count || 5);
+}
+
+async function refreshRuns(){
+  const btn = $('refresh-runs');
+  if(!S.repo || !S.workflow){ flash('先加载仓库并选择工作流', 'warn'); return; }
+  busy(btn, true, '刷新中…');
+  try{
+    const d = await api(runsUrl(5));
+    S.runs = d.runs || [];
+    renderRuns();
+    flash('最近运行已更新', 'ok');
+  }catch(e){
+    $('runs-panel').hidden = false;
+    $('runs').innerHTML = '<li class="empty">' + esc(e.message) + '</li>';
+    flash('刷新失败：' + e.message, 'err');
+  }finally{
+    busy(btn, false, '刷新');
+  }
+}
+
+function renderRuns(){
+  $('runs-panel').hidden = false;
+  if(!S.runs.length){
+    $('runs').innerHTML = '<li class="empty">还没有运行记录。</li>';
+    return;
+  }
+  $('runs').innerHTML = S.runs.map(run => {
+    const active = S.currentRun && String(S.currentRun.id) === String(run.id);
+    return `<li class="run-item${active ? ' active' : ''}" data-id="${esc(String(run.id))}">` +
+      `<span class="dot ${runClass(run)}"></span>` +
+      `<div class="run-main"><div class="run-title">${esc(runText(run))}</div>` +
+      `<div class="run-meta">#${esc(String(run.id))} · ${esc(run.branch || '')} · ${esc(run.at || '')}</div></div>` +
+      (run.url ? `<a class="run-link" href="${esc(run.url)}" target="_blank" rel="noopener">↗</a>` : '') +
+      `</li>`;
+  }).join('');
+  $('runs').querySelectorAll('.run-item').forEach(el => {
+    el.onclick = ev => {
+      if(ev.target.closest('a')) return;
+      const run = S.runs.find(x => String(x.id) === el.dataset.id);
+      if(run) selectRun(run);
+    };
+  });
+}
+
+function renderRunCard(run){
+  if(!run){
+    $('run-card').innerHTML = '<div class="empty">暂无运行记录。</div>';
+    return;
+  }
+  const link = run.url ? ` · <a href="${esc(run.url)}" target="_blank" rel="noopener">在 GitHub 查看 ↗</a>` : '';
+  $('run-card').innerHTML = `<div class="run-card"><div class="top">` +
+    `<span>#${esc(String(run.id))}${run.attempt ? ' · 第 ' + esc(String(run.attempt)) + ' 次' : ''}</span>` +
+    `<span class="state" style="color:${run.conclusion === 'success' ? 'var(--ok)' : run.conclusion === 'failure' ? 'var(--err)' : 'var(--warn)'}">${esc(runText(run))}</span>` +
+    `</div><div class="meta">${esc(run.branch || '')} · ${esc(run.at || '')}${link}</div></div>`;
+}
+
+function selectRun(run){
+  S.currentRun = run;
+  renderRunCard(run);
+  renderRuns();
+  fetchJobs(run);
+}
+
+async function fetchJobs(run){
+  if(!run || !run.id) return;
+  $('jobs-panel').hidden = false;
+  $('jobs').innerHTML = '<div class="empty">加载 Jobs…</div>';
+  $('log-section').hidden = true;
+  try{
+    const d = await api('api/run-jobs?repo=' + encodeURIComponent(S.repo) +
+      '&run_id=' + encodeURIComponent(String(run.id)));
+    const jobs = d.jobs || [];
+    if(!jobs.length){ $('jobs').innerHTML = '<div class="empty">该运行没有 Job 记录。</div>'; return; }
+    $('jobs').innerHTML = jobs.map(job => {
+      const steps = (job.steps || []).map(step =>
+        `<li>${esc(step.name)} · ${esc(step.conclusion || step.status || '')}</li>`
+      ).join('');
+      return `<div class="job" data-job-id="${esc(String(job.id))}" data-job-name="${esc(job.name)}">` +
+        `<div class="job-head"><span class="dot ${job.conclusion === 'success' ? 'success' : job.conclusion === 'failure' ? 'failure' : job.status === 'in_progress' ? 'running' : ''}"></span>` +
+        `<span class="job-name">${esc(job.name)}</span>` +
+        `<span class="job-state">${esc(job.conclusion || job.status || '')}</span></div>` +
+        (steps ? `<ul class="steps">${steps}</ul>` : '') + `</div>`;
+    }).join('');
+    $('jobs').querySelectorAll('.job').forEach(el => {
+      el.onclick = () => {
+        $('jobs').querySelectorAll('.job').forEach(x => x.classList.remove('active'));
+        el.classList.add('active');
+        loadLog(el.dataset.jobId, el.dataset.jobName);
+      };
+    });
+  }catch(e){
+    $('jobs').innerHTML = '<div class="empty">加载 Jobs 失败：' + esc(e.message) + '</div>';
+  }
+}
+
+function formatLog(raw){
+  const text = String(raw || '').replace(/\x1b\[[0-9;]*m/g, '');
+  return text.split('\n').map(line => {
+    line = line.replace(/\r.*$/, '');
+    let ts = '';
+    const stamp = line.match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+Z)\s(.*)$/);
+    if(stamp){
+      ts = `<span class="log-ts">${esc(stamp[1])}</span> `;
+      line = stamp[2];
+    }
+    const cmd = line.match(/^##\[(error|warning|notice)\](.*)$/);
+    if(cmd) return `<div class="log-line log-${cmd[1]}">${ts}${esc(cmd[2])}</div>`;
+    if(/^##\[(group|endgroup|section|debug)\]/.test(line)) return '';
+    return `<div class="log-line">${ts}${esc(line)}</div>`;
+  }).join('');
+}
+
+async function loadLog(jobId, jobName){
+  $('log-section').hidden = false;
+  $('log-title').textContent = '日志 · ' + (jobName || '');
+  $('log-box').textContent = '加载中…';
+  try{
+    const d = await api('api/run-logs?repo=' + encodeURIComponent(S.repo) +
+      '&job_id=' + encodeURIComponent(String(jobId)));
+    $('log-box').innerHTML = formatLog(d.log || '');
+  }catch(e){
+    $('log-box').textContent = '加载日志失败：' + e.message;
+  }
+}
+
+function stopTracking(){
+  if(S.pollTimer){ clearTimeout(S.pollTimer); S.pollTimer = null; }
+  S.tracking = false;
+}
+
+async function pollTracked(){
+  if(!S.tracking) return;
+  try{
+    const d = await api(runsUrl(10));
+    S.runs = d.runs || [];
+    renderRuns();
+    const target = S.runs.find(run => !S.beforeIds.has(String(run.id)));
+    if(target){
+      S.currentRun = target;
+      renderRunCard(target);
+      if(target.status === 'completed'){
+        S.tracking = false;
+        flash('运行已完成：' + runText(target), target.conclusion === 'success' ? 'ok' : 'err');
+        fetchJobs(target);
+        return;
+      }
+    }else{
+      $('run-card').innerHTML = '<div class="empty">⏳ 已触发，等待 GitHub 创建运行记录…</div>';
+    }
+    S.pollCount += 1;
+    if(S.pollCount < 40) S.pollTimer = setTimeout(pollTracked, 3000);
+    else{
+      S.tracking = false;
+      flash('还没看到新的运行记录，请稍后点刷新。', 'warn');
+    }
+  }catch(e){
+    S.pollCount += 1;
+    if(S.pollCount < 40) S.pollTimer = setTimeout(pollTracked, 3000);
+    else{
+      S.tracking = false;
+      flash('获取运行状态失败：' + e.message, 'err');
+    }
+  }
+}
+
+async function fire(){
+  if(!S.repo || !S.workflow){ flash('先加载仓库并选择工作流', 'warn'); return; }
+  if(!validateInputs()) return;
+  const btn = $('fire-btn');
+  busy(btn, true, '触发中…');
+  try{
+    const before = new Set(S.runs.map(run => String(run.id)));
+    try{
+      const d = await api(runsUrl(10));
+      (d.runs || []).forEach(run => before.add(String(run.id)));
+    }catch(_){}
+    S.beforeIds = before;
+    const d = await api('api/dispatch', {
+      method: 'POST',
+      body: JSON.stringify({
+        repo: S.repo,
+        workflow: S.workflow.filename,
+        ref: S.branch || 'main',
+        inputs: collectInputs(),
+      }),
+    });
+    flash(d.message || '已触发', 'ok');
+    stopTracking();
+    // 自动轮询已关闭：触发后不再自动刷新，改由用户手动点「刷新」
+    // S.tracking = true;
+    // S.pollCount = 0;
+    S.currentRun = null;
+    $('runs-panel').hidden = false;
+    $('run-card').innerHTML = '<div class="empty">已触发，请稍后点「刷新」查看运行状态。</div>';
+    // S.pollTimer = setTimeout(pollTracked, 2000);
+  }catch(e){
+    flash(e.message, 'err');
+  }finally{
+    busy(btn, false, '触发工作流');
+  }
+}
+
+function renderPresets(){
+  $('presets-panel').hidden = !S.presets.length;
+  $('presets').innerHTML = S.presets.map((preset, index) =>
+    `<span class="chip" data-index="${index}"><span class="label">${esc(preset.name)}</span>` +
+    `<span class="del" data-del="${index}">×</span></span>`
+  ).join('');
+  $('presets').querySelectorAll('.chip').forEach(el => {
+    el.onclick = ev => {
+      if(ev.target.dataset.del !== undefined){ deletePreset(Number(ev.target.dataset.del)); return; }
+      applyPreset(Number(el.dataset.index));
+    };
+  });
+}
+
+async function applyPreset(index){
+  const preset = S.presets[index];
+  if(!preset) return;
+  $('repo').value = preset.repo;
+  S.pendingInputs = preset.inputs || {};
+  const ok = await loadRepo({workflow: preset.workflow, ref: preset.ref});
+  if(!ok) S.pendingInputs = null;
+}
+
+async function savePreset(){
+  if(!S.repo || !S.workflow){ flash('先选择工作流', 'warn'); return; }
+  try{
+    const d = await api('api/presets', {
+      method: 'POST',
+      body: JSON.stringify({
+        repo: S.repo,
+        workflow: S.workflow.filename,
+        ref: S.branch || 'main',
+        inputs: collectInputs(),
+      }),
+    });
+    S.presets = d.presets || [];
+    renderPresets();
+    flash(d.message || '预设已保存', 'ok');
+  }catch(e){
+    flash(e.message, 'err');
+  }
+}
+
+async function deletePreset(index){
+  const preset = S.presets[index];
+  if(!preset) return;
+  try{
+    const d = await api('api/presets/' + encodeURIComponent(preset.id), {method: 'DELETE'});
+    S.presets = d.presets || [];
+    renderPresets();
+    flash('预设已删除', 'ok');
+  }catch(e){
+    flash(e.message, 'err');
+  }
+}
+
+async function loadRepo(opts = {}){
+  const repo = parseRepo($('repo').value);
+  if(!repo){
+    flash('无法识别仓库，请输入 owner/repo 或 GitHub 链接', 'err');
+    $('repo').focus();
+    return false;
+  }
+  $('repo').value = repo;
+  const btn = $('load-btn');
+  busy(btn, true, '加载中…');
+  try{
+    const [meta, branchData, workflowData] = await Promise.all([
+      api('api/repo-meta?repo=' + encodeURIComponent(repo)),
+      api('api/branches?repo=' + encodeURIComponent(repo)),
+      api('api/workflows?repo=' + encodeURIComponent(repo)),
+    ]);
+    S.repo = repo;
+    S.workflows = workflowData.workflows || [];
+    renderBranches(meta, branchData, opts.ref);
+    renderWorkflowList();
+    if(!S.workflows.length){
+      $('wf-panel').hidden = true;
+      $('runs-panel').hidden = true;
+      flash('该仓库没有可用的 workflow', 'warn');
+      return false;
+    }
+    const chosen = S.workflows.find(w => w.filename === opts.workflow) ||
+      S.workflows.find(w => w.state === 'active') || S.workflows[0];
+    await selectWorkflow(chosen, opts.inputs);
+    return true;
+  }catch(e){
+    flash(e.message, 'err');
+    return false;
+  }finally{
+    busy(btn, false, '加载');
+  }
+}
+
+async function saveConfig(){
+  const repo = parseRepo($('repo').value);
+  if(!repo){ flash('无法识别仓库', 'err'); return; }
+  const btn = $('save-config');
+  busy(btn, true, '保存中…');
+  try{
+    const d = await api('api/config', {
+      method: 'POST',
+      body: JSON.stringify({
+        repo,
+        workflow: S.workflow ? S.workflow.filename : '',
+        ref: S.branch || 'main',
+        token: $('token').value.trim(),
+      }),
+    });
+    $('token').value = '';
+    $('token-box').open = false;
+    flash(d.message || '配置已保存', 'ok');
+    setTokenBadge(true);
+    await loadRepo({
+      workflow: S.workflow ? S.workflow.filename : '',
+      ref: S.branch || 'main',
+    });
+  }catch(e){
+    flash(e.message, 'err');
+  }finally{
+    busy(btn, false, '保存 Token 与默认配置');
+  }
+}
+
+function fmtSize(n){
+  n = Number(n) || 0;
+  if(n < 1024) return n + ' B';
+  if(n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+  return (n / 1024 / 1024).toFixed(1) + ' MB';
+}
+
+function switchTab(name){
+  S.tab = name;
+  document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
+  $('tab-release').hidden = (name !== 'release');
+  $('tab-wf').hidden = (name !== 'wf');
+  flash('');
+}
+
+function updateMirrorPreview(){
+  const m = ($('mirror').value || '').trim() || '默认';
+  $('mirror-preview').textContent = '当前前缀：' + m + '  +  原始下载地址';
+}
+
+function buildDownloadUrl(raw){
+  const prefix = ($('mirror').value || '').trim();
+  return prefix ? prefix + raw : raw;
+}
+
+function renderReleases(){
+  const box = $('rel-list');
+  if(!S.releases.length){
+    box.innerHTML = '<div class="empty">该仓库没有 Release</div>';
+    return;
+  }
+  const frag = document.createDocumentFragment();
+  for(const rel of S.releases){
+    const card = document.createElement('div');
+    card.className = 'rel-card';
+    const badges = (rel.prerelease ? '<span class="rel-badge">预发布</span>' : '') +
+                   (rel.draft ? '<span class="rel-badge">草稿</span>' : '');
+    let html = '<div class="rel-head"><span class="rel-tag">' + esc(rel.tag || '(无 tag)') + '</span>' +
+      badges + '<span class="rel-date">' + esc(rel.published || '') + '</span></div>';
+    if(rel.name && rel.name !== rel.tag){
+      html += '<div class="rel-body" style="color:var(--text)">' + esc(rel.name) + '</div>';
+    }
+    if(rel.body){
+      html += '<details style="margin-top:6px"><summary>更新说明</summary>' +
+        '<div class="rel-body">' + esc(rel.body) + '</div></details>';
+    }
+    if(!rel.assets.length){
+      html += '<div class="empty" style="padding:10px 0">无附件资产</div>';
+    }else{
+      html += '<div style="margin-top:8px">';
+      for(const a of rel.assets){
+        const url = buildDownloadUrl(a.url);
+        html += '<div class="asset">' +
+          '<span class="asset-nm">' + esc(a.name) + '</span>' +
+          '<span class="asset-meta">' + fmtSize(a.size) + ' · ' + a.downloads + ' 次</span>' +
+          '<a class="dl" href="' + esc(url) + '" target="_blank" rel="noopener">下载 ↗</a>' +
+          '</div>';
+      }
+      html += '</div>';
+    }
+    card.innerHTML = html;
+    frag.appendChild(card);
+  }
+  box.replaceChildren(frag);
+}
+
+async function loadReleases(){
+  const repo = parseRepo($('repo').value);
+  if(!repo){ flash('无法识别仓库，请输入 owner/repo 或 GitHub 链接', 'err'); $('repo').focus(); return; }
+  $('repo').value = repo;
+  const btn = $('refresh-rel');
+  busy(btn, true, '加载中…');
+  try{
+    const d = await api('api/releases?repo=' + encodeURIComponent(repo) + '&per_page=10');
+    S.releases = d.releases || [];
+    renderReleases();
+    flash('已列出 ' + S.releases.length + ' 个 Release', 'ok');
+  }catch(e){
+    $('rel-list').innerHTML = '<div class="empty">' + esc(e.message) + '</div>';
+    flash(e.message, 'err');
+  }finally{
+    busy(btn, false, '列出 Release');
+  }
+}
+
+async function saveMirror(){
+  const value = ($('mirror').value || '').trim();
+  const btn = $('save-mirror');
+  busy(btn, true, '…');
+  try{
+    const d = await api('api/mirror', {method: 'POST', body: JSON.stringify({mirror: value})});
+    S.mirror = d.mirror;
+    $('mirror').value = d.mirror;
+    updateMirrorPreview();
+    renderReleases();
+    flash('镜像前缀已保存', 'ok');
+  }catch(e){
+    flash(e.message, 'err');
+  }finally{
+    busy(btn, false, '保存');
+  }
+}
+
+async function loadState(){
+  try{
+    const d = await api('api/state');
+    S.presets = d.presets || [];
+    renderPresets();
+    setTokenBadge(Boolean(d.token_set));
+    $('repo').value = d.repo || '';
+    S.mirror = d.mirror || 'https://gh-proxy.com/';
+    $('mirror').value = S.mirror;
+    updateMirrorPreview();
+    if(d.repo && d.token_set){
+      await loadRepo({workflow: d.workflow, ref: d.ref});
+    }else if(!d.token_set){
+      $('token-box').open = true;
+      flash('先展开 Token 设置并保存 PAT，再加载仓库。', 'warn');
+    }
+  }catch(e){
+    flash(e.message, 'err');
+  }
+}
+
+$('load-btn').onclick = () => loadRepo();
+$('save-config').onclick = saveConfig;
+$('pick-repo').onclick = openRepoModal;
+$('repo-close').onclick = closeRepoModal;
+$('repo-modal').onclick = ev => { if(ev.target === $('repo-modal')) closeRepoModal(); };
+$('repo-list-btn').onclick = listRepos;
+$('repo-owner').addEventListener('keydown', ev => { if(ev.key === 'Enter') listRepos(); });
+$('pick-wf').onclick = openWorkflowModal;
+$('wf-box').onclick = openWorkflowModal;
+$('wf-close').onclick = closeWorkflowModal;
+$('wf-modal').onclick = ev => { if(ev.target === $('wf-modal')) closeWorkflowModal(); };
+$('fire-btn').onclick = fire;
+$('save-preset').onclick = savePreset;
+$('refresh-runs').onclick = refreshRuns;
+$('repo').addEventListener('keydown', ev => { if(ev.key === 'Enter') loadRepo(); });
+document.querySelectorAll('.tab').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
+$('refresh-rel').onclick = loadReleases;
+$('save-mirror').onclick = saveMirror;
+$('reset-mirror').onclick = () => {
+  $('mirror').value = 'https://gh-proxy.com/';
+  updateMirrorPreview();
+  renderReleases();
+};
+$('mirror').addEventListener('input', () => { updateMirrorPreview(); renderReleases(); });
+
+loadState();
+</script>
+</body>
+</html>

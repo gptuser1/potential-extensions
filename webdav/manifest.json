@@ -1,0 +1,15 @@
+{
+  "id": "webdav",
+  "name": "WebDAV 服务",
+  "version": "1.0.0",
+  "entry": "main",
+  "type": "app",
+  "permissions": ["storage", "port"],
+  "web": "web/index.html",
+  "icon": "icon.svg",
+  "color": "#2E9E6B",
+  "description": "把 vfs 的一个挂载目录暴露成可读写 WebDAV 端点，供其他设备挂载；可选 Basic Auth；支持 PROPFIND/GET/PUT/MKCOL/DELETE/MOVE/COPY",
+  "desktop": {
+    "group": "工具"
+  }
+}

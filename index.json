@@ -258,7 +258,9 @@
       "version": "1.3.0",
       "description": "浏览并管理 vfs 虚拟文件系统：逐级浏览目录、查看和编辑文本、新建文件与目录、重命名、删除、导入文本",
       "color": "#2E9E6B",
-      "permissions": ["storage"],
+      "permissions": [
+        "storage"
+      ],
       "type": "app",
       "path": "file-manager",
       "files": [
@@ -281,6 +283,25 @@
       ],
       "type": "app",
       "path": "httpd",
+      "files": [
+        "manifest.json",
+        "main.py",
+        "web/index.html",
+        "icon.svg"
+      ]
+    },
+    {
+      "id": "webdav",
+      "name": "WebDAV 服务",
+      "version": "1.0.0",
+      "description": "把 vfs 的一个挂载目录暴露成可读写 WebDAV 端点，供其他设备挂载；可选 Basic Auth",
+      "color": "#2E9E6B",
+      "permissions": [
+        "storage",
+        "port"
+      ],
+      "type": "app",
+      "path": "webdav",
       "files": [
         "manifest.json",
         "main.py",

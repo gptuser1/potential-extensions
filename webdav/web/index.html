@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<base href="/ext/webdav/">
+<title>WebDAV 服务</title>
+<style>
+:root{
+  --bg:#0B0D10;--panel:#141920;--panel2:#1B2129;--line:#252C35;--text:#E8ECF2;
+  --dim:#7F8B99;--ok:#3DDC84;--err:#FF5C5C;--green:#2E9E6B;--r:12px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--text)}
+body{font:14px/1.55 -apple-system,"Noto Sans SC","PingFang SC",system-ui,sans-serif;
+  padding:0 0 calc(28px + env(safe-area-inset-bottom));overscroll-behavior-y:contain}
+button,input,select{font:inherit}
+.topbar{position:sticky;top:0;z-index:10;background:rgba(11,13,16,.94);
+  -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);
+  border-bottom:1px solid var(--line);padding:calc(12px + env(safe-area-inset-top)) 14px 12px;
+  display:flex;align-items:center;gap:9px}
+.logo{width:28px;height:28px;border-radius:8px;background:rgba(46,158,107,.16);
+  border:1px solid rgba(46,158,107,.45);display:grid;place-items:center;color:#4DE39A;font-size:15px}
+.topbar b{font-size:16px;letter-spacing:.2px}
+.topbar small{color:var(--dim);font-size:11px;margin-left:auto}
+.wrap{padding:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.hd{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+.hd h2{font-size:12px;color:var(--dim);letter-spacing:.5px;margin:0;font-weight:600;text-transform:uppercase}
+.badge{margin-left:auto;font-size:11px;padding:3px 9px;border-radius:20px;border:1px solid var(--line);color:var(--dim)}
+.badge.on{color:var(--ok);border-color:rgba(61,220,132,.4);background:rgba(61,220,132,.08)}
+.badge.off{color:var(--err);border-color:rgba(255,92,92,.35);background:rgba(255,92,92,.06)}
+.row{display:flex;align-items:center;gap:8px}
+.url{flex:1;min-width:0;background:#0E1216;border:1px solid var(--line);border-radius:10px;
+  padding:11px 12px;font:13px/1.4 ui-monospace,Menlo,Consolas,monospace;color:#BFE9D5;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+input.fld,select.fld{width:100%;background:#0E1216;border:1px solid var(--line);border-radius:10px;
+  padding:10px 12px;color:var(--text);font-size:13px;outline:none}
+input.fld:focus,select.fld:focus{border-color:var(--green)}
+.btn{border:1px solid var(--line);border-radius:9px;padding:9px 13px;background:var(--panel2);
+  color:var(--text);font-size:13px;font-weight:550;white-space:nowrap}
+.btn:active{transform:scale(.97)}
+.btn.primary{background:var(--green);border-color:transparent;color:#fff;font-weight:650}
+.btn:disabled{opacity:.45}
+.acts{display:flex;gap:8px;margin-top:10px}.acts .btn{flex:1}
+.lbl{font-size:12px;color:var(--dim);margin:12px 0 6px}
+.meta{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.mi{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:9px 11px}
+.mi small{display:block;color:var(--dim);font-size:11px;margin-bottom:2px}
+.mi b{font-size:13px;font-weight:550;word-break:break-word}
+.mono b{font:12px ui-monospace,Menlo,Consolas,monospace}
+.note{color:var(--dim);font-size:12px;line-height:1.7}
+.note code{background:#0E1216;border:1px solid var(--line);border-radius:5px;padding:1px 5px;
+  font:12px ui-monospace,Menlo,Consolas,monospace;color:#BFE9D5}
+.note p{margin:6px 0}
+.err{display:none;margin-top:12px;padding:10px 12px;border-radius:9px;font-size:12.5px;
+  color:#FFB4B4;background:rgba(255,92,92,.07);border:1px solid rgba(255,92,92,.28);white-space:pre-wrap;word-break:break-word}
+.err.on{display:block}
+.warn{display:none;margin-top:12px;padding:10px 12px;border-radius:9px;font-size:12.5px;
+  color:#FFD08A;background:rgba(245,165,36,.07);border:1px solid rgba(245,165,36,.28)}
+.warn.on{display:block}
+.toast{position:fixed;left:50%;bottom:calc(26px + env(safe-area-inset-bottom));transform:translate(-50%,10px);
+  background:#232B34;border:1px solid var(--line);padding:9px 16px;border-radius:20px;font-size:12.5px;
+  opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;box-shadow:0 8px 26px rgba(0,0,0,.45);max-width:88vw;z-index:30}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+.foot{text-align:center;color:#4B535C;font-size:11px;margin-top:18px}
+</style>
+</head>
+<body>
+<div class="topbar">
+  <span class="logo">⇄</span><b>WebDAV 服务</b><small id="ver"></small>
+</div>
+
+<div class="wrap">
+  <section class="card">
+    <div class="hd"><h2>服务</h2><span class="badge" id="state">读取中</span></div>
+    <div class="row">
+      <div class="url" id="url">—</div>
+      <button class="btn" id="copy">复制</button>
+    </div>
+    <div class="acts">
+      <button class="btn" id="restart">重启</button>
+      <button class="btn" id="toggle">停止</button>
+    </div>
+    <div class="err" id="err"></div>
+    <div class="warn" id="warn"></div>
+  </section>
+
+  <section class="card">
+    <div class="hd"><h2>共享目录</h2></div>
+    <div class="row">
+      <select class="fld" id="rootSel"><option value="">— 选择 / 下的目录 —</option></select>
+      <button class="btn primary" id="applyRoot">应用</button>
+    </div>
+    <div class="meta">
+      <div class="mi"><small>当前共享</small><b class="mono" id="curRoot">—</b></div>
+      <div class="mi"><small>请求数</small><b id="hits">—</b></div>
+    </div>
+    <div class="note" style="margin-top:10px">
+      <p>共享根取自虚拟根 <code>/</code> 下的一个目录，<code>/</code> 本身不可选。挂载到本地后，<code>/a.txt</code> 对应 <code>/所选目录/a.txt</code>。</p>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="hd"><h2>访问口令（可选）</h2><span class="badge" id="authbadge">未启用</span></div>
+    <div class="row">
+      <input class="fld" id="token" placeholder="留空则无需鉴权" autocomplete="off" spellcheck="false" type="password">
+      <button class="btn primary" id="applyToken">应用</button>
+    </div>
+    <div class="note" style="margin-top:8px">
+      <p>设置后客户端用户名任意、密码填此口令。服务监听在 <code>0.0.0.0</code>，同一局域网的设备可访问——建议设口令。</p>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="hd"><h2>客户端连接</h2></div>
+    <div class="note">
+      <p>地址填上面复制的 URL（把 <code>&lt;设备IP&gt;</code> 换成手机在局域网的 IP）。</p>
+      <p>Windows：此电脑 → 映射网络驱动器 → 输入地址。<br>
+         macOS：访达 → 前往 → 连接服务器。<br>
+         Android：支持 WebDAV 的文件管理器（如 FE File Explorer）。</p>
+      <p>支持浏览、上传、下载、新建目录、改名、删除、复制。LOCK/UNLOCK 为兼容占位，请勿两人同时改同一文件。</p>
+    </div>
+  </section>
+
+  <div class="foot" id="foot"></div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let toastTimer = null;
+function toast(msg){
+  const t = $('toast'); t.textContent = msg; t.classList.add('on');
+  clearTimeout(toastTimer); toastTimer = setTimeout(()=>t.classList.remove('on'), 1800);
+}
+async function api(path, opts){
+  try{
+    const r = await fetch('api' + path, Object.assign({cache:'no-store'}, opts||{}));
+    let d; try{ d = await r.json(); }catch(e){ throw new Error('HTTP '+r.status+'：非 JSON 响应'); }
+    if(!r.ok || (d && d.ok === false)) throw new Error((d && d.error) || ('HTTP '+r.status));
+    return d;
+  }catch(e){ throw e; }
+}
+function post(path, body){
+  return api(path, {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify(body||{})});
+}
+function render(d){
+  $('ver').textContent = 'v' + (d.version||'?');
+  const st = $('state');
+  st.textContent = d.running ? '运行中' : '已停止';
+  st.className = 'badge ' + (d.running ? 'on' : 'off');
+  $('url').textContent = d.running ? d.url : (d.url + '（未运行）');
+  $('toggle').textContent = d.running ? '停止' : '启动';
+  $('hits').textContent = d.hits == null ? '—' : d.hits;
+  $('curRoot').textContent = d.root || '—';
+  $('foot').textContent = '内核 ' + (d.kernel||'?') + ' · 端口 ' + (d.port||'—');
+
+  const sel = $('rootSel');
+  const cur = d.root || '';
+  sel.innerHTML = '<option value="">— 选择 / 下的目录 —</option>' +
+    (d.roots||[]).map(r => '<option value="'+esc(r.path)+'"'+(r.path===cur?' selected':'')+'>'+esc(r.path)+'</option>').join('');
+
+  $('authbadge').textContent = d.has_token ? '已启用' : '未启用';
+  $('authbadge').className = 'badge ' + (d.has_token ? 'on' : 'off');
+  if(document.activeElement !== $('token')) $('token').value = '';
+  $('token').placeholder = d.has_token ? '已设置，留空并应用可清除' : '留空则无需鉴权';
+
+  const err = $('err');
+  err.textContent = d.error || ''; err.className = 'err' + (d.error ? ' on' : '');
+  const warn = $('warn');
+  if(d.running && !d.has_token){
+    warn.textContent = '当前未设访问口令，局域网内任何人可读写。建议在上方设置一个口令。';
+    warn.className = 'warn on';
+  } else { warn.className = 'warn'; }
+}
+function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+async function refresh(){
+  try{ render(await api('/status')); }
+  catch(e){ $('state').textContent='读取失败'; toast(e.message); }
+}
+$('toggle').onclick = async () => {
+  const running = $('state').textContent === '运行中';
+  try{ render(await post(running ? '/stop' : '/start')); toast(running?'已停止':'已启动'); }
+  catch(e){ toast(e.message); refresh(); }
+};
+$('restart').onclick = async () => {
+  try{ render(await post('/restart')); toast('已重启'); }catch(e){ toast(e.message); refresh(); }
+};
+$('applyRoot').onclick = async () => {
+  const v = $('rootSel').value;
+  if(!v){ toast('请先选择一个目录'); return; }
+  try{ render(await post('/root', {path:v})); toast('共享目录已应用'); }
+  catch(e){ toast(e.message); refresh(); }
+};
+$('applyToken').onclick = async () => {
+  try{ render(await post('/token', {token:$('token').value})); toast('口令已应用'); }
+  catch(e){ toast(e.message); refresh(); }
+};
+$('copy').onclick = async () => {
+  const url = $('url').textContent.replace('（未运行）','');
+  if(!url || url === '—'){ toast('服务未启动'); return; }
+  try{ await navigator.clipboard.writeText(url); toast('已复制'); }
+  catch(e){ toast('复制失败，请手动选择'); }
+};
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>

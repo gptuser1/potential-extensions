@@ -15,7 +15,7 @@
   * 需要 storage 权限；不声明多余权限，不 import 别的扩展。
 """
 
-_VERSION = "1.2.0"
+_VERSION = "1.3.0"
 
 
 def _ok(**kw):
@@ -107,7 +107,11 @@ def setup(ctx):
             return _fail(e)
 
     def rename(src, dst):
-        """重命名/移动。文件：读字节→写新→删旧；目录：递归重建后删旧。"""
+        """重命名/移动，走内核原生 vfs.rename（同卷移动原子且保元数据）。
+
+        老内核没有 vfs.rename 时降级成读+写+删，保证扩展在旧 APK 上仍可用。
+        UI 层策略：目标已存在一律拒绝（内核 rename 本身是覆盖语义）。
+        """
         src, dst = _norm(src), _norm(dst)
         try:
             if src == dst:
@@ -116,30 +120,36 @@ def setup(ctx):
                 return {"ok": False, "error": "源不存在：" + src}
             if vfs.exists(dst):
                 return {"ok": False, "error": "目标已存在：" + dst}
+            if hasattr(vfs, "rename"):
+                vfs.rename(src, dst)
+            else:
+                _rename_legacy(src, dst)
+            return _ok(src=src, dst=dst)
+        except Exception as e:
+            return _fail(e)
+
+    def _rename_legacy(src, dst):
+        """旧内核兜底：读+写+删。失败时清理半成品目标。"""
+        try:
             if vfs.is_file(src):
-                _copy_file(src, dst)
+                data = vfs.read_bytes(src)
+                parent = _parent(dst)
+                if parent and not vfs.exists(parent):
+                    vfs.mkdir(parent)
+                vfs.write_bytes(dst, data)
             else:
                 _copy_dir(src, dst)
             vfs.remove(src)
-            return _ok(src=src, dst=dst)
-        except Exception as e:
-            # 尽量清理半成品，避免留下半截目标
+        except Exception:
             try:
                 if vfs.exists(dst):
                     vfs.remove(dst)
             except Exception:
                 pass
-            return _fail(e)
-
-    def _copy_file(src, dst):
-        data = vfs.read_bytes(src)
-        parent = _parent(dst)
-        if parent and not vfs.exists(parent):
-            vfs.mkdir(parent)
-        vfs.write_bytes(dst, data)
+            raise
 
     def _copy_dir(src, dst):
-        """递归复制目录树。walk 的条目只有 name，这里自己递归 list 携带完整路径。"""
+        """递归复制目录树（仅旧内核兜底用）。"""
         dst = dst.rstrip("/")
 
         def rec(s, d):
@@ -154,7 +164,8 @@ def setup(ctx):
                 if it.get("dir"):
                     rec(sf, df)
                 else:
-                    _copy_file(sf, df)
+                    data = vfs.read_bytes(sf)
+                    vfs.write_bytes(df, data)
 
         rec(src.rstrip("/"), dst)
 

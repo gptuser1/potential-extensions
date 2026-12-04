@@ -96,8 +96,8 @@
     {
       "id": "github-hub",
       "name": "GitHub 工具集",
-      "version": "1.0.1",
-      "description": "GitHub API 工具集：Release 下载（带镜像加速）、Actions 工作流触发与运行跟踪",
+      "version": "1.1.0",
+      "description": "GitHub API 工具集：Release 下载（带镜像加速）、仓库文件树与文件内容浏览、Actions 工作流触发与运行跟踪",
       "color": "#238636",
       "permissions": [
         "net"

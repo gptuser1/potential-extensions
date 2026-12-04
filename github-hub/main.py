@@ -25,9 +25,21 @@ OWNER_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 WF_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
 REF_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
 PATH_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
+SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
 MAX_INPUTS = 16
 MAX_PRESETS = 20
 GH_TIMEOUT = 4
+MAX_FILE_CHARS = 256 * 1024   # 文本渲染上限（字符）
+MAX_FILE_BYTES = 2 * 1024 * 1024  # 读入文件的硬上限，超过只给下载链接
+HEX_PREVIEW_BYTES = 512
+
+
+def _safe_path(path):
+    """文件路径安全校验：允许中文/Unicode 段，拒绝空段、点段、反斜杠、控制字符。"""
+    if not path or "\\" in path or "\x00" in path:
+        return False
+    parts = path.split("/")
+    return all(seg and seg not in (".", "..") for seg in parts)
 
 
 def _headers(token, extra=None):
@@ -519,6 +531,166 @@ def setup(ctx):
             )
         return {"ok": True, "repo": repo, "releases": out}
 
+    def tree(repo="", ref=""):
+        """一次请求拿整棵 git 树（含 blob sha），供文件树 + 文件内容共用。"""
+        token, err = _token_or_error(ctx)
+        if err:
+            return err
+        repo, err = _repo_or_error(repo, _load(ctx))
+        if err:
+            return err
+        ref = (ref or _load(ctx)["ref"] or "main").strip()
+        if not REF_RE.match(ref):
+            return _error(400, "ref 不合法")
+
+        body, err = _gh(
+            ctx,
+            "GET",
+            "%s/repos/%s/git/trees/%s?recursive=1"
+            % (API, repo, quote(ref, safe="")),
+            token,
+        )
+        if err:
+            return _error(502 if body is None else 400, err)
+
+        entries = []
+        for item in ((body or {}).get("tree") or []):
+            if not isinstance(item, dict):
+                continue
+            path = item.get("path") or ""
+            kind = item.get("type") or ""
+            if not path or kind not in ("blob", "tree"):
+                continue
+            if not _safe_path(path):
+                continue
+            entries.append(
+                {
+                    "path": path,
+                    "type": kind,
+                    "sha": item.get("sha") or "",
+                    "size": int(item.get("size") or 0) if kind == "blob" else 0,
+                }
+            )
+        return {
+            "ok": True,
+            "repo": repo,
+            "ref": ref,
+            "truncated": bool((body or {}).get("truncated")),
+            "entries": entries,
+        }
+
+    def _hex_preview(raw):
+        """二进制文件给前 512 字节 hex dump，16 字节一行带偏移。"""
+        chunk = raw[:HEX_PREVIEW_BYTES]
+        lines = []
+        for i in range(0, len(chunk), 16):
+            part = chunk[i:i + 16]
+            hx = " ".join("%02x" % b for b in part)
+            lines.append("%08x  %-47s" % (i, hx))
+        return "\n".join(lines)
+
+    def file(repo="", ref="", path="", sha=""):
+        """读单个文件内容：blob sha 走 git blob API，避开 contents 的 1MB 限制。
+
+        非文本/超限文件不返回乱码正文，改给 hex 预览 + 下载 URL，由前端拼镜像。
+        """
+        token, err = _token_or_error(ctx)
+        if err:
+            return err
+        repo, err = _repo_or_error(repo, _load(ctx))
+        if err:
+            return err
+        path = (path or "").strip().lstrip("/")
+        if not _safe_path(path):
+            return _error(400, "文件路径不合法")
+
+        ref = (ref or _load(ctx)["ref"] or "main").strip()
+        if not REF_RE.match(ref):
+            return _error(400, "ref 不合法")
+
+        sha = (sha or "").strip()
+        # tree 接口带回了 blob sha，优先用 git blob API（无 1MB 限制）；
+        # sha 缺失时退回 contents API（会跟随 ref）。
+        if SHA_RE.match(sha):
+            body, err = _gh(
+                ctx,
+                "GET",
+                "%s/repos/%s/git/blobs/%s" % (API, repo, quote(sha, safe="")),
+                token,
+            )
+        else:
+            body, err = _gh(
+                ctx,
+                "GET",
+                "%s/repos/%s/contents/%s?ref=%s"
+                % (API, repo, quote(path, safe="/"), quote(ref, safe="")),
+                token,
+            )
+        if err:
+            return _error(502 if body is None else 400, err)
+
+        size = int((body or {}).get("size") or 0)
+        raw_url = "https://raw.githubusercontent.com/%s/%s/%s" % (
+            repo, quote(ref, safe=""), quote(path, safe="/")
+        )
+        html_url = "https://github.com/%s/blob/%s/%s" % (
+            repo, quote(ref, safe=""), quote(path, safe="/")
+        )
+        base = {
+            "repo": repo,
+            "path": path,
+            "ref": ref,
+            "sha": (body or {}).get("sha") or sha,
+            "size": size,
+            "raw_url": raw_url,
+            "html_url": html_url,
+        }
+
+        # 超限：不解码不返回正文，只给下载信息。
+        if size > MAX_FILE_BYTES:
+            return {
+                "ok": True,
+                **base,
+                "kind": "too_large",
+                "text": "",
+                "hex": "",
+                "lines": 0,
+                "truncated": False,
+                "limit": MAX_FILE_BYTES,
+            }
+
+        content = (body or {}).get("content") or ""
+        encoding = (body or {}).get("encoding") or ""
+        if not content or encoding != "base64":
+            return _error(400, "文件内容为空或不是 base64，无法读取")
+        try:
+            raw = base64.b64decode("".join(content.split()))
+        except (ValueError, OSError):
+            return _error(400, "文件内容 base64 解码失败")
+
+        # 二进制判定：含 NUL 或 UTF-8 解码失败。
+        if b"\x00" in raw:
+            return {
+                "ok": True, **base, "kind": "binary",
+                "text": "", "hex": _hex_preview(raw), "lines": 0, "truncated": False,
+            }
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            return {
+                "ok": True, **base, "kind": "binary",
+                "text": "", "hex": _hex_preview(raw), "lines": 0, "truncated": False,
+            }
+
+        truncated = len(text) > MAX_FILE_CHARS
+        if truncated:
+            text = text[:MAX_FILE_CHARS]
+        return {
+            "ok": True, **base, "kind": "text",
+            "text": text, "hex": "", "lines": text.count("\n") + 1,
+            "truncated": truncated, "limit": MAX_FILE_CHARS,
+        }
+
     def commit(repo="", branch=""):
         token, err = _token_or_error(ctx)
         if err:
@@ -807,6 +979,8 @@ def setup(ctx):
     ctx.route.get("/repo-meta", repo_meta)
     ctx.route.get("/repos", repos)
     ctx.route.get("/releases", releases)
+    ctx.route.get("/tree", tree)
+    ctx.route.get("/file", file)
     ctx.route.get("/commit", commit)
     ctx.route.get("/workflow-inputs", workflow_inputs)
     ctx.route.post("/dispatch", dispatch)

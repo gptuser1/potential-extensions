@@ -146,6 +146,34 @@ details .field{margin-top:10px}
   border-radius:8px;padding:5px 10px;white-space:nowrap}
 .dl:active{background:rgba(61,220,132,.12)}
 .empty{color:var(--dim);font-size:12.5px;text-align:center;padding:18px 0}
+.code-toolbar{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap}
+.code-toolbar .field{flex:1;min-width:140px;margin-bottom:0}
+.code-main{display:flex;gap:12px;margin-top:12px;align-items:stretch}
+.tree-pane{flex:0 0 38%;min-width:0;max-height:62vh;overflow:auto;padding:8px;
+  border:1px solid var(--line);border-radius:10px;background:#10151A}
+.file-pane{flex:1;min-width:0;max-height:62vh;overflow:auto;padding:10px 12px;
+  border:1px solid var(--line);border-radius:10px;background:#10151A}
+@media(max-width:720px){
+  .code-main{flex-direction:column}
+  .tree-pane,.file-pane{flex:none;max-height:44vh}
+}
+.tree-row{font:12px/1.7 ui-monospace,Menlo,monospace;padding:2px 6px;border-radius:6px;
+  cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tree-row:hover{background:rgba(35,134,54,.12)}
+.tree-row.dir{color:var(--dim)}
+.tree-row.file{color:var(--text)}
+.tree-row.sel{background:rgba(35,134,54,.22);color:var(--text)}
+.tree-caret{display:inline-block;width:12px;color:var(--dim)}
+.file-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;
+  padding-bottom:8px;border-bottom:1px solid var(--line)}
+.file-path{font:12px ui-monospace,Menlo,monospace;overflow-wrap:anywhere;flex:1;min-width:120px}
+.file-meta{color:var(--dim);font-size:10.5px;white-space:nowrap}
+.code-body{font:12px/1.55 ui-monospace,Menlo,monospace;white-space:pre;overflow-x:auto}
+.code-line{display:flex;min-width:max-content}
+.code-ln{flex:0 0 42px;text-align:right;padding-right:10px;color:#56606d;user-select:none;
+  border-right:1px solid var(--line);margin-right:10px}
+.code-lc{white-space:pre}
+.file-note{color:var(--warn);font-size:11.5px;margin:8px 0}
 </style>
 </head>
 <body>
@@ -155,6 +183,7 @@ details .field{margin-top:10px}
 </header>
 <div class="tabs">
   <button class="tab on" data-tab="release">Release 下载</button>
+  <button class="tab" data-tab="code">文件浏览</button>
   <button class="tab" data-tab="wf">Workflow 触发</button>
 </div>
 <div id="flash"></div>
@@ -255,6 +284,31 @@ details .field{margin-top:10px}
     </div>
   </section>
   </div><!-- /tab-wf -->
+
+  <!-- 文件浏览 tab -->
+  <div id="tab-code" hidden>
+    <section class="panel">
+      <div class="panel-title">
+        <span>仓库文件树</span>
+        <span class="right"><button class="btn small" id="load-tree">加载文件树</button></span>
+      </div>
+      <div class="field">
+        <label class="flabel">分支 / ref（留空用默认配置）</label>
+        <input id="code-ref" placeholder="main" autocapitalize="off" spellcheck="false">
+      </div>
+      <p class="muted" id="tree-hint">加载后可点目录展开、点文件看内容</p>
+    </section>
+    <section class="panel" id="code-panel" hidden>
+      <div class="panel-title">
+        <span id="code-path">/</span>
+        <span class="right"><input id="code-filter" placeholder="过滤路径…" style="margin:0"></span>
+      </div>
+      <div class="code-main">
+        <div class="tree-pane" id="tree-pane"></div>
+        <div class="file-pane" id="file-pane"><div class="empty">点左侧文件查看内容</div></div>
+      </div>
+    </section>
+  </div><!-- /tab-code -->
 </main>
 
 <div class="modal-overlay" id="wf-modal">
@@ -294,6 +348,7 @@ const S = {
   beforeIds: new Set(), tracking: false, pollTimer: null, pollCount: 0,
   pendingInputs: null, mirror: 'https://gh-proxy.com/', releases: [], tab: 'release',
   wfLoaded: false, tokenSet: false,
+  tree: null, treeRef: '', treeFilter: '', currentFile: null,
 };
 
 function esc(s){
@@ -452,8 +507,12 @@ function renderRepoList(){
       const full = el.dataset.repo;
       $('repo').value = full;
       S.wfLoaded = false;
+      S.tree = null;
       closeRepoModal();
-      flash('已选择 ' + full + (S.tab === 'wf' ? '，点「加载工作流」继续' : '，点「列出 Release」继续'), 'ok');
+      let next = '，点「列出 Release」继续';
+      if(S.tab === 'wf') next = '，点「加载工作流」继续';
+      else if(S.tab === 'code') next = '，点「加载文件树」继续';
+      flash('已选择 ' + full + next, 'ok');
     };
   });
 }
@@ -899,9 +958,11 @@ function switchTab(name){
   S.tab = name;
   document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
   $('tab-release').hidden = (name !== 'release');
+  $('tab-code').hidden = (name !== 'code');
   $('tab-wf').hidden = (name !== 'wf');
   flash('');
   if(name === 'wf' && !S.wfLoaded) maybeLoadWorkflow();
+  if(name === 'code' && !S.tree && !S.tokenSet) flash('先保存 Token，再加载文件树', 'warn');
 }
 
 async function maybeLoadWorkflow(){
@@ -920,6 +981,168 @@ function updateMirrorPreview(){
 function buildDownloadUrl(raw){
   const prefix = ($('mirror').value || '').trim();
   return prefix ? prefix + raw : raw;
+}
+
+// ─── 文件浏览：扁平 entries → 目录树 → 点文件看内容 ───
+
+function buildFileTree(entries){
+  const root = {dirs:{}, files:[]};
+  for(const e of entries){
+    const parts = e.path.split('/');
+    let node = root;
+    for(let i = 0; i < parts.length - 1; i++){
+      const name = parts[i];
+      if(!node.dirs[name]) node.dirs[name] = {dirs:{}, files:[]};
+      node = node.dirs[name];
+    }
+    if(e.type === 'blob'){
+      node.files.push({name: parts[parts.length - 1], path: e.path, sha: e.sha, size: e.size});
+    }
+  }
+  return root;
+}
+
+function fileNodeHtml(node, prefix, depth){
+  let html = '';
+  for(const name of Object.keys(node.dirs).sort()){
+    const path = prefix ? prefix + '/' + name : name;
+    const collapsed = S.collapsed && S.collapsed.has(path);
+    html += `<div class="tree-row dir" data-dir="${esc(path)}" style="padding-left:${6 + depth * 14}px">` +
+      `<span class="tree-caret">${collapsed ? '▸' : '▾'}</span>${esc(name)}</div>`;
+    if(!collapsed) html += fileNodeHtml(node.dirs[name], path, depth + 1);
+  }
+  for(const f of node.files.slice().sort((a, b) => a.name.localeCompare(b.name))){
+    const active = S.currentFile === f.path;
+    html += `<div class="tree-row file${active ? ' sel' : ''}" data-path="${esc(f.path)}" ` +
+      `data-sha="${esc(f.sha)}" style="padding-left:${6 + depth * 14}px" title="${esc(f.path)}">` +
+      `${esc(f.name)}</div>`;
+  }
+  return html;
+}
+
+function renderFileTree(){
+  const box = $('tree-pane');
+  if(!S.tree || !S.tree.entries.length){
+    box.innerHTML = '<div class="empty">该仓库没有文件</div>';
+    return;
+  }
+  const q = (S.treeFilter || '').trim().toLowerCase();
+  if(q){
+    const hits = S.tree.entries.filter(e => e.type === 'blob' && e.path.toLowerCase().includes(q)).slice(0, 300);
+    box.innerHTML = hits.length
+      ? hits.map(e => `<div class="tree-row file${S.currentFile === e.path ? ' sel' : ''}" ` +
+          `data-path="${esc(e.path)}" data-sha="${esc(e.sha)}" title="${esc(e.path)}">${esc(e.path)}</div>`).join('')
+      : `<div class="empty">没有匹配的文件</div>`;
+  }else{
+    box.innerHTML = fileNodeHtml(buildFileTree(S.tree.entries), '', 0);
+  }
+  box.querySelectorAll('[data-dir]').forEach(el => {
+    el.onclick = () => {
+      const dir = el.dataset.dir;
+      if(!S.collapsed) S.collapsed = new Set();
+      if(S.collapsed.has(dir)) S.collapsed.delete(dir); else S.collapsed.add(dir);
+      renderFileTree();
+    };
+  });
+  box.querySelectorAll('[data-path]').forEach(el => {
+    el.onclick = () => loadFileContent(el.dataset.path, el.dataset.sha);
+  });
+}
+
+async function loadFileTree(){
+  const repo = parseRepo($('repo').value);
+  if(!repo){ flash('无法识别仓库，请输入 owner/repo', 'err'); $('repo').focus(); return; }
+  $('repo').value = repo;
+  const ref = ($('code-ref').value || '').trim();
+  const btn = $('load-tree');
+  busy(btn, true, '加载中…');
+  try{
+    const d = await api('api/tree?repo=' + encodeURIComponent(repo) +
+      '&ref=' + encodeURIComponent(ref));
+    S.tree = d;
+    S.treeRef = d.ref || ref;
+    S.currentFile = null;
+    S.collapsed = new Set();
+    $('code-path').textContent = repo + ' @ ' + (d.ref || ref);
+    $('code-panel').hidden = false;
+    if(d.truncated) flash('文件树被 GitHub 截断（超过 10 万条目 / 7 MB），只显示部分', 'warn');
+    else flash('已加载 ' + d.entries.length + ' 个文件/目录', 'ok');
+    renderFileTree();
+  }catch(e){
+    S.tree = null;
+    $('code-panel').hidden = false;
+    $('tree-pane').innerHTML = '<div class="empty">' + esc(e.message) + '</div>';
+    $('file-pane').innerHTML = '<div class="empty">' + esc(e.message) + '</div>';
+    flash(e.message, 'err');
+  }finally{
+    busy(btn, false, '加载文件树');
+  }
+}
+
+function renderTextWithLines(text, lines){
+  if(lines > 2000){
+    return '<pre class="code-body">' + esc(text) + '</pre>';
+  }
+  const rows = text.split('\n');
+  const frag = document.createDocumentFragment();
+  for(let i = 0; i < rows.length; i++){
+    const row = document.createElement('div');
+    row.className = 'code-line';
+    row.innerHTML = '<span class="code-ln">' + (i + 1) + '</span>' +
+      '<span class="code-lc">' + esc(rows[i]) + '</span>';
+    frag.appendChild(row);
+  }
+  return frag;
+}
+
+function renderFileContent(d){
+  const box = $('file-pane');
+  const head = '<div class="file-head"><span class="file-path">' + esc(d.path) + '</span>' +
+    '<span class="file-meta">' + fmtSize(d.size) + ' · ' + esc(d.ref) + '</span>' +
+    '<a class="dl" href="' + esc(buildDownloadUrl(d.raw_url)) + '" target="_blank" rel="noopener">下载 ↗</a>' +
+    '</div>';
+
+  if(d.kind === 'too_large'){
+    box.innerHTML = head + '<p class="file-note">文件超过 ' + fmtSize(d.limit) +
+      '，未读取内容。请用上面的下载链接查看原文件。</p>';
+    return;
+  }
+  if(d.kind === 'binary'){
+    box.innerHTML = head + '<p class="file-note">二进制文件，前面 ' + d.hex.split('\n').length +
+      ' 行十六进制预览（偏移 · 16 字节/行）：</p>' +
+      '<pre class="code-body">' + esc(d.hex) + '</pre>';
+    return;
+  }
+  box.innerHTML = head;
+  const body = document.createElement('div');
+  body.className = 'code-body';
+  body.appendChild(renderTextWithLines(d.text, d.lines));
+  box.appendChild(body);
+  if(d.truncated){
+    const note = document.createElement('p');
+    note.className = 'file-note';
+    note.textContent = '文本超过 ' + fmtSize(d.limit) + '，仅显示前 ' + fmtSize(d.limit) +
+      '，完整内容请用下载链接查看。';
+    box.appendChild(note);
+  }
+}
+
+async function loadFileContent(path, sha){
+  S.currentFile = path;
+  renderFileTree();
+  const box = $('file-pane');
+  box.innerHTML = '<div class="empty">读取中…</div>';
+  const ref = ($('code-ref').value || '').trim() || S.treeRef;
+  const repo = S.tree ? S.tree.repo : parseRepo($('repo').value);
+  try{
+    const d = await api('api/file?repo=' + encodeURIComponent(repo) +
+      '&ref=' + encodeURIComponent(ref) + '&path=' + encodeURIComponent(path) +
+      '&sha=' + encodeURIComponent(sha || ''));
+    renderFileContent(d);
+  }catch(e){
+    box.innerHTML = '<div class="empty">' + esc(e.message) + '</div>';
+    flash(e.message, 'err');
+  }
 }
 
 function renderReleases(){
@@ -1036,7 +1259,17 @@ $('fire-btn').onclick = fire;
 $('save-preset').onclick = savePreset;
 $('refresh-runs').onclick = refreshRuns;
 $('repo').addEventListener('keydown', ev => {
-  if(ev.key === 'Enter'){ if(S.tab === 'wf') loadRepo(); else loadReleases(); }
+  if(ev.key === 'Enter'){
+    if(S.tab === 'wf') loadRepo();
+    else if(S.tab === 'code') loadFileTree();
+    else loadReleases();
+  }
+});
+$('code-ref').addEventListener('keydown', ev => { if(ev.key === 'Enter') loadFileTree(); });
+$('load-tree').onclick = loadFileTree;
+$('code-filter').addEventListener('input', () => {
+  S.treeFilter = $('code-filter').value;
+  if(S.tree) renderFileTree();
 });
 document.querySelectorAll('.tab').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
 $('refresh-rel').onclick = loadReleases;

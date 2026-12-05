@@ -352,7 +352,7 @@ def setup(ctx):
         return {"ok": True, "mirror": ctx.kv.get("gh.mirror", DEFAULT_MIRROR)}
 
     def set_prerelease(include_prerelease=False):
-        """是否列出预发布 Release；取反即只看正式版。"""
+        """关闭=只看最新正式版（latest）；开启=列出全部含预发布。"""
         if isinstance(include_prerelease, str):
             include_prerelease = include_prerelease.lower() in ("1", "true", "yes", "on")
         value = bool(include_prerelease)
@@ -488,8 +488,9 @@ def setup(ctx):
     def releases(repo="", per_page=10, include_prerelease=False):
         """列出仓库的 Release 及资产；下载 URL 原样返回，镜像前缀由前端拼。
 
-        include_prerelease 为假时过滤掉预发布；草稿始终不列。
-        请求按 per_page 先取，过滤在客户端做，所以关闭预发布时条数可能少于 per_page。
+        不勾选（默认）走 releases/latest，只取最新的一个正式版（GitHub 官方排除
+        预发布和草稿），用于快速拿到别的项目的最新版；勾选则走 releases 列表，
+        输出含预发布的全部 Release，用于自己的项目。
         """
         # query 参数是无类型字符串：'0' 在 Python 里为真，必须显式解析
         if isinstance(include_prerelease, str):
@@ -507,21 +508,26 @@ def setup(ctx):
         except (TypeError, ValueError):
             n = 10
         n = max(1, min(n, 30))
-        body, err = _gh(
-            ctx,
-            "GET",
-            "%s/repos/%s/releases?per_page=%d" % (API, repo, n),
-            token,
-        )
+
+        if include_prerelease:
+            path = "%s/repos/%s/releases?per_page=%d" % (API, repo, n)
+        else:
+            # latest 只返回一个最新正式版；无正式版时 API 返回 404，按空列表处理
+            path = "%s/repos/%s/releases/latest" % (API, repo)
+        body, err = _gh(ctx, "GET", path, token)
         if err:
+            # latest 无正式版时 GitHub 回 404 Not Found，按空列表 + 提示处理
+            if (not include_prerelease and isinstance(body, dict)
+                    and body.get("message") == "Not Found"):
+                return {"ok": True, "repo": repo, "releases": [], "no_latest": True}
             return _error(502 if body is None else 400, err)
+
+        raw = body if isinstance(body, list) else ([body] if isinstance(body, dict) else [])
         out = []
-        for item in (body if isinstance(body, list) else []):
+        for item in raw:
             if not isinstance(item, dict):
                 continue
             if item.get("draft"):
-                continue
-            if item.get("prerelease") and not include_prerelease:
                 continue
             assets = []
             for a in (item.get("assets") or []):

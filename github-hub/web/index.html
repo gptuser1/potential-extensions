@@ -229,9 +229,9 @@ details .field{margin-top:10px}
       </div>
       <p class="muted" id="mirror-preview">当前前缀：—</p>
       <div class="chips" style="margin-top:12px">
-        <label class="chip" id="pre-chip">
+        <label class="chip" id="pre-chip" title="关闭：只取最新正式版（latest）；开启：列出全部含预发布">
           <input type="checkbox" id="include-prerelease" style="accent-color:var(--accent)">
-          <span class="label">列出预发布</span>
+          <span class="label">列出全部版本（含预发布）</span>
         </label>
       </div>
       <div id="rel-list" style="margin-top:12px"><div class="empty">输入 owner/repo 后点「列出 Release」</div></div>
@@ -1203,7 +1203,8 @@ async function loadReleases(){
       '&per_page=10&include_prerelease=' + (S.includePrerelease ? '1' : '0'));
     S.releases = d.releases || [];
     renderReleases();
-    flash('已列出 ' + S.releases.length + ' 个 Release', 'ok');
+    if(d.no_latest) flash('该仓库没有正式版，可勾选「列出全部版本」查看预发布', 'err');
+    else flash('已列出 ' + S.releases.length + ' 个 Release', 'ok');
   }catch(e){
     $('rel-list').innerHTML = '<div class="empty">' + esc(e.message) + '</div>';
     flash(e.message, 'err');
@@ -1235,8 +1236,10 @@ async function togglePrerelease(){
   S.includePrerelease = on;
   try{
     await api('api/prerelease', {method: 'POST', body: JSON.stringify({include_prerelease: on})});
+    $('rel-list').innerHTML = '<div class="empty">' +
+      (on ? '已切换到全部版本，点「列出 Release」查看（含预发布）'
+          : '已切换到最新正式版，点「列出 Release」查看') + '</div>';
     if(S.releases.length && $('repo').value) await loadReleases();
-    else flash(on ? '已开启预发布列出' : '已关闭预发布列出', 'ok');
   }catch(e){ flash(e.message, 'err'); }
 }
 

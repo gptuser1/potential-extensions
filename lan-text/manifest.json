@@ -1,9 +1,11 @@
 {
   "id": "lan-text",
   "name": "局域网文本共享",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "entry": "main",
-  "permissions": ["port", "task"],
+  "permissions": [
+    "port"
+  ],
   "web": "web/index.html",
   "icon": "icon.svg",
   "color": "#4C8DFF",

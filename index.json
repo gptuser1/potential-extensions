@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "Potential 扩展仓库",
-  "updated": "2026-12-01",
+  "updated": "2026-12-05",
   "extensions": [
     {
       "id": "example-remote-demo",
@@ -341,6 +341,23 @@
       ],
       "type": "app",
       "path": "matplotlib-plot",
+      "files": [
+        "manifest.json",
+        "main.py",
+        "web/index.html",
+        "icon.svg"
+      ]
+    },
+    {
+      "id": "lan-text",
+      "name": "局域网文本共享",
+      "version": "1.0.0",
+      "description": "去中心化的实时文本共享：UDP 广播同一个文本值，局域网内所有设备自动同步。没有服务器、没有账号、没有历史。",
+      "color": "#4C8DFF",
+      "permissions": [
+        "port"
+      ],
+      "path": "lan-text",
       "files": [
         "manifest.json",
         "main.py",

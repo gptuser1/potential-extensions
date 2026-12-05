@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>局域网文本共享</title>
+  <style>
+    :root { color-scheme: light dark; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 16px; font: 15px/1.5 system-ui, sans-serif; }
+    h1 { font-size: 17px; margin: 0 0 4px; }
+    .hint { color: #888; font-size: 12px; margin: 0 0 14px; }
+    textarea {
+      width: 100%; min-height: 180px; resize: vertical; padding: 12px;
+      font: 14px/1.5 ui-monospace, monospace; border: 1px solid #8884;
+      border-radius: 10px; background: #8881; color: inherit;
+    }
+    .row { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+    button {
+      padding: 8px 18px; border: 0; border-radius: 9px; cursor: pointer;
+      background: #4C8DFF; color: #fff; font-size: 14px;
+    }
+    button:disabled { opacity: .5; cursor: default; }
+    .status { color: #888; font-size: 12px; margin-left: auto; }
+    .status.live { color: #3DDC84; }
+  </style>
+</head>
+<body>
+  <h1>局域网文本共享</h1>
+  <p class="hint">同一 WiFi 下装了这个扩展的设备自动同步，改完点发送。没有服务器、没有历史。</p>
+  <textarea id="text" placeholder="输入要共享的文本…"></textarea>
+  <div class="row">
+    <button id="send">发送</button>
+    <span class="status" id="status">连接中…</span>
+  </div>
+  <script>
+    const box = document.querySelector('#text');
+    const status = document.querySelector('#status');
+    let editing = false;
+    let lastVersion = -1;
+
+    box.addEventListener('input', () => { editing = true; });
+
+    async function refresh() {
+      try {
+        const r = await fetch('api/state');
+        const s = await r.json();
+        status.textContent = '已连接';
+        status.className = 'status live';
+        if (!editing && s.version !== lastVersion) {
+          box.value = s.text || '';
+          lastVersion = s.version;
+        }
+      } catch (_) {
+        status.textContent = '未连接';
+        status.className = 'status';
+      }
+    }
+
+    document.querySelector('#send').onclick = async () => {
+      try {
+        await fetch('api/write', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: box.value })
+        });
+        editing = false;
+        refresh();
+      } catch (_) {
+        status.textContent = '发送失败';
+      }
+    };
+
+    refresh();
+    setInterval(refresh, 1000);
+  </script>
+</body>
+</html>

@@ -3,7 +3,7 @@
   "name": "局域网文本共享",
   "version": "1.0.0",
   "entry": "main",
-  "permissions": ["port"],
+  "permissions": ["port", "task"],
   "web": "web/index.html",
   "icon": "icon.svg",
   "color": "#4C8DFF",

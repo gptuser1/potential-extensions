@@ -7,15 +7,20 @@
   <style>
     :root { color-scheme: light dark; }
     * { box-sizing: border-box; }
-    body { margin: 0; padding: 16px; font: 15px/1.5 system-ui, sans-serif; }
-    h1 { font-size: 17px; margin: 0 0 4px; }
-    .hint { color: #888; font-size: 12px; margin: 0 0 14px; }
+    body {
+      margin: 0; padding: 16px; font: 15px/1.5 system-ui, sans-serif;
+      height: 100vh; height: 100dvh;
+      display: flex; flex-direction: column;
+    }
+    .top { margin-bottom: 12px; }
+    h1 { font-size: 17px; margin: 0 0 10px; }
+    .hint { color: #888; font-size: 12px; font-weight: normal; margin-left: 6px; }
     textarea {
-      width: 100%; min-height: 180px; resize: vertical; padding: 12px;
+      flex: 1; min-height: 120px; resize: none; padding: 12px;
       font: 14px/1.5 ui-monospace, monospace; border: 1px solid #8884;
       border-radius: 10px; background: #8881; color: inherit;
     }
-    .row { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+    .row { display: flex; align-items: center; gap: 10px; }
     button {
       padding: 8px 18px; border: 0; border-radius: 9px; cursor: pointer;
       background: #4C8DFF; color: #fff; font-size: 14px;
@@ -26,13 +31,14 @@
   </style>
 </head>
 <body>
-  <h1>局域网文本共享</h1>
-  <p class="hint">同一 WiFi 下装了这个扩展的设备自动同步，改完点发送。没有服务器、没有历史。</p>
-  <textarea id="text" placeholder="输入要共享的文本…"></textarea>
-  <div class="row">
-    <button id="send">发送</button>
-    <span class="status" id="status">连接中…</span>
+  <div class="top">
+    <h1>局域网文本共享 <span class="hint">同一 WiFi · 点对点 · 无服务器</span></h1>
+    <div class="row">
+      <button id="send">发送</button>
+      <span class="status" id="status">连接中…</span>
+    </div>
   </div>
+  <textarea id="text" placeholder="输入要共享的文本…"></textarea>
   <script>
     const box = document.querySelector('#text');
     const status = document.querySelector('#status');

@@ -25,6 +25,7 @@
       padding: 8px 18px; border: 0; border-radius: 9px; cursor: pointer;
       background: #4C8DFF; color: #fff; font-size: 14px;
     }
+    button.ghost { background: #8883; }
     button:disabled { opacity: .5; cursor: default; }
     .status { color: #888; font-size: 12px; margin-left: auto; }
     .status.live { color: #3DDC84; }
@@ -35,6 +36,8 @@
     <h1>局域网文本共享 <span class="hint">同一 WiFi · 点对点 · 无服务器</span></h1>
     <div class="row">
       <button id="send">发送</button>
+      <button id="copy" class="ghost">复制</button>
+      <button id="clear" class="ghost">清空</button>
       <span class="status" id="status">连接中…</span>
     </div>
   </div>
@@ -75,6 +78,38 @@
       } catch (_) {
         status.textContent = '发送失败';
       }
+    };
+
+    async function copyText(text) {
+      // 局域网 http 不是安全上下文，clipboard API 可能没有；留 execCommand 兜底。
+      if (navigator.clipboard && window.isSecureContext) {
+        try {
+          await navigator.clipboard.writeText(text);
+          return true;
+        } catch (_) {}
+      }
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.cssText = 'position:fixed;opacity:0';
+      document.body.appendChild(ta);
+      ta.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch (_) {}
+      ta.remove();
+      return ok;
+    }
+
+    const copyBtn = document.querySelector('#copy');
+    copyBtn.onclick = async () => {
+      const ok = await copyText(box.value);
+      copyBtn.textContent = ok ? '已复制' : '复制失败';
+      setTimeout(() => { copyBtn.textContent = '复制'; }, 1200);
+    };
+
+    document.querySelector('#clear').onclick = () => {
+      box.value = '';
+      editing = true;   // 标记为本地改动，别被 refresh 拉回旧内容
+      box.focus();
     };
 
     refresh();

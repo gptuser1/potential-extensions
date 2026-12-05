@@ -89,15 +89,29 @@ def write(text=""):
 def setup(ctx):
     global _sock, _thread
 
+    # 幂等：ctx.port.acquire 只是账本登记，同 owner 重复申请仍返回同一端口，
+    # 不会替我们关旧 socket。若 reload 走了非 teardown 路径（如上次 setup 半途
+    # 失败），旧 _sock 仍占着 PORT，第二次 bind 必抛 EADDRINUSE。先清干净。
+    teardown()
+
     port = ctx.port.acquire(preferred=PORT)
     if port != PORT:
         # 静默顺延会让本机脱离约定广播域，必须显式失败
         raise RuntimeError(f"约定端口 {PORT} 被占用（分配到 {port}），无法加入广播域")
 
     _sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    _sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # 重启后端口立即可复用
     _sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
     _sock.settimeout(0.5)
-    _sock.bind(("0.0.0.0", PORT))
+    try:
+        _sock.bind(("0.0.0.0", PORT))
+    except OSError as e:
+        _sock.close()
+        _sock = None
+        raise RuntimeError(
+            f"无法绑定 UDP 端口 {PORT}（{e}）。"
+            "通常是上一次加载的 socket 尚未释放，或设备上其他程序占用了该端口。"
+        ) from e
 
     _stop.clear()
     _thread = threading.Thread(target=_receive_loop, name="lan-text-rx", daemon=True)

@@ -355,7 +355,8 @@
       "description": "去中心化的实时文本共享：UDP 广播同一个文本值，局域网内所有设备自动同步。没有服务器、没有账号、没有历史。",
       "color": "#4C8DFF",
       "permissions": [
-        "port"
+        "port",
+        "task"
       ],
       "path": "lan-text",
       "files": [

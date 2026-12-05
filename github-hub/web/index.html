@@ -228,6 +228,12 @@ details .field{margin-top:10px}
         </div>
       </div>
       <p class="muted" id="mirror-preview">当前前缀：—</p>
+      <div class="chips" style="margin-top:12px">
+        <label class="chip" id="pre-chip">
+          <input type="checkbox" id="include-prerelease" style="accent-color:var(--accent)">
+          <span class="label">列出预发布</span>
+        </label>
+      </div>
       <div id="rel-list" style="margin-top:12px"><div class="empty">输入 owner/repo 后点「列出 Release」</div></div>
     </section>
   </div>
@@ -347,7 +353,7 @@ const S = {
   inputs: [], presets: [], runs: [], currentRun: null, repos: [],
   beforeIds: new Set(), tracking: false, pollTimer: null, pollCount: 0,
   pendingInputs: null, mirror: 'https://gh-proxy.com/', releases: [], tab: 'release',
-  wfLoaded: false, tokenSet: false,
+  wfLoaded: false, tokenSet: false, includePrerelease: false,
   tree: null, treeRef: '', treeFilter: '', currentFile: null,
 };
 
@@ -1193,7 +1199,8 @@ async function loadReleases(){
   const btn = $('refresh-rel');
   busy(btn, true, '加载中…');
   try{
-    const d = await api('api/releases?repo=' + encodeURIComponent(repo) + '&per_page=10');
+    const d = await api('api/releases?repo=' + encodeURIComponent(repo) +
+      '&per_page=10&include_prerelease=' + (S.includePrerelease ? '1' : '0'));
     S.releases = d.releases || [];
     renderReleases();
     flash('已列出 ' + S.releases.length + ' 个 Release', 'ok');
@@ -1223,6 +1230,16 @@ async function saveMirror(){
   }
 }
 
+async function togglePrerelease(){
+  const on = $('include-prerelease').checked;
+  S.includePrerelease = on;
+  try{
+    await api('api/prerelease', {method: 'POST', body: JSON.stringify({include_prerelease: on})});
+    if(S.releases.length && $('repo').value) await loadReleases();
+    else flash(on ? '已开启预发布列出' : '已关闭预发布列出', 'ok');
+  }catch(e){ flash(e.message, 'err'); }
+}
+
 async function loadState(){
   try{
     const d = await api('api/state');
@@ -1233,6 +1250,8 @@ async function loadState(){
     S.mirror = d.mirror || 'https://gh-proxy.com/';
     $('mirror').value = S.mirror;
     updateMirrorPreview();
+    S.includePrerelease = Boolean(d.include_prerelease);
+    $('include-prerelease').checked = S.includePrerelease;
     S.tokenSet = Boolean(d.token_set);
     S.wfLoaded = false;
     if(!d.token_set){
@@ -1273,6 +1292,7 @@ $('code-filter').addEventListener('input', () => {
 });
 document.querySelectorAll('.tab').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
 $('refresh-rel').onclick = loadReleases;
+$('include-prerelease').onchange = togglePrerelease;
 $('save-mirror').onclick = saveMirror;
 $('reset-mirror').onclick = () => {
   $('mirror').value = 'https://gh-proxy.com/';

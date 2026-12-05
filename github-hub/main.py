@@ -337,6 +337,7 @@ def setup(ctx):
             "last": ctx.kv.get("gh.last"),
             "presets": _presets(ctx),
             "mirror": ctx.kv.get("gh.mirror", DEFAULT_MIRROR) or DEFAULT_MIRROR,
+            "include_prerelease": bool(ctx.kv.get("gh.include_prerelease", False)),
         }
 
     def set_mirror(mirror=""):
@@ -349,6 +350,14 @@ def setup(ctx):
         else:
             ctx.kv.set("gh.mirror", DEFAULT_MIRROR)
         return {"ok": True, "mirror": ctx.kv.get("gh.mirror", DEFAULT_MIRROR)}
+
+    def set_prerelease(include_prerelease=False):
+        """是否列出预发布 Release；取反即只看正式版。"""
+        if isinstance(include_prerelease, str):
+            include_prerelease = include_prerelease.lower() in ("1", "true", "yes", "on")
+        value = bool(include_prerelease)
+        ctx.kv.set("gh.include_prerelease", value)
+        return {"ok": True, "include_prerelease": value}
 
     def config(repo="", workflow="", ref="main", token=""):
         """token 为空且已设置时维持旧值；非敏感字段直接覆盖。"""
@@ -476,8 +485,17 @@ def setup(ctx):
         out.sort(key=lambda x: x["full_name"].lower())
         return {"ok": True, "owner": owner, "repos": out}
 
-    def releases(repo="", per_page=10):
-        """列出仓库的 Release 及资产；下载 URL 原样返回，镜像前缀由前端拼。"""
+    def releases(repo="", per_page=10, include_prerelease=False):
+        """列出仓库的 Release 及资产；下载 URL 原样返回，镜像前缀由前端拼。
+
+        include_prerelease 为假时过滤掉预发布；草稿始终不列。
+        请求按 per_page 先取，过滤在客户端做，所以关闭预发布时条数可能少于 per_page。
+        """
+        # query 参数是无类型字符串：'0' 在 Python 里为真，必须显式解析
+        if isinstance(include_prerelease, str):
+            include_prerelease = include_prerelease.lower() in ("1", "true", "yes", "on")
+        else:
+            include_prerelease = bool(include_prerelease)
         token, err = _token_or_error(ctx)
         if err:
             return err
@@ -500,6 +518,10 @@ def setup(ctx):
         out = []
         for item in (body if isinstance(body, list) else []):
             if not isinstance(item, dict):
+                continue
+            if item.get("draft"):
+                continue
+            if item.get("prerelease") and not include_prerelease:
                 continue
             assets = []
             for a in (item.get("assets") or []):
@@ -974,6 +996,7 @@ def setup(ctx):
     ctx.route.get("/state", state)
     ctx.route.post("/config", config)
     ctx.route.post("/mirror", set_mirror)
+    ctx.route.post("/prerelease", set_prerelease)
     ctx.route.get("/workflows", workflows)
     ctx.route.get("/branches", branches)
     ctx.route.get("/repo-meta", repo_meta)

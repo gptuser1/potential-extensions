@@ -174,17 +174,36 @@ details .field{margin-top:10px}
   border-right:1px solid var(--line);margin-right:10px}
 .code-lc{white-space:pre}
 .file-note{color:var(--warn);font-size:11.5px;margin:8px 0}
+/* 中转下载 */
+.mirror-list{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.mirror-opt{display:flex;gap:8px;align-items:center;border:1px solid var(--line);
+  border-radius:10px;padding:8px 10px;cursor:pointer;font-size:12px}
+.mirror-opt:hover{border-color:rgba(45,164,78,.5)}
+.mirror-opt.active{border-color:rgba(45,164,78,.7);background:rgba(45,164,78,.08)}
+.mirror-opt .host{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-family:ui-monospace,Menlo,monospace}
+.mirror-opt .ms{color:var(--dim);font-family:ui-monospace,Menlo,monospace;flex-shrink:0}
+.mirror-opt .dot.fast{background:var(--ok)}
+.mirror-opt .dot.slow{background:var(--warn)}
+.mirror-opt .dot.dead{background:var(--err)}
+.final-box{border:1px solid var(--line);border-radius:11px;padding:11px;margin-top:6px;
+  background:#0E1216;word-break:break-all}
+.final-box .url{font:12px/1.5 ui-monospace,Menlo,monospace;color:var(--link)}
+.link-box{display:flex;gap:6px;align-items:center;margin-top:8px}
+.link-box input{flex:1;min-width:0}
+.relay-step{color:var(--dim);font-size:11px;font-weight:400}
 </style>
 </head>
 <body>
 <header>
   <h1>GitHub 工具集</h1>
-  <p class="sub">基于 GitHub API：Release 下载 · Actions 工作流</p>
+  <p class="sub">基于 GitHub API：Release 下载 · 文件浏览 · Actions 工作流 · 中转下载</p>
 </header>
 <div class="tabs">
   <button class="tab on" data-tab="release">Release 下载</button>
   <button class="tab" data-tab="code">文件浏览</button>
   <button class="tab" data-tab="wf">Workflow 触发</button>
+  <button class="tab" data-tab="relay">中转下载</button>
 </div>
 <div id="flash"></div>
 
@@ -315,6 +334,72 @@ details .field{margin-top:10px}
       </div>
     </section>
   </div><!-- /tab-code -->
+
+  <!-- 中转下载 tab -->
+  <div id="tab-relay" hidden>
+    <section class="panel">
+      <div class="panel-title">
+        <span>触发下载</span>
+        <span class="relay-step">1</span>
+      </div>
+      <p class="muted">把上方仓库作为中转仓：直链交给 Actions 下载，发布到 ci-latest。</p>
+      <div class="field" style="margin-top:10px">
+        <label class="flabel">目标文件直链</label>
+        <input id="relay-url" placeholder="https://example.com/path/bigfile.zip" autocapitalize="off" spellcheck="false">
+      </div>
+      <div class="field">
+        <label class="flabel">产物文件名（留空自动推导）</label>
+        <input id="relay-name" placeholder="留空 → 从直链末段推导" autocapitalize="off" spellcheck="false">
+      </div>
+      <div class="row">
+        <div class="field">
+          <label class="flabel">工作流文件</label>
+          <input id="relay-workflow" value="download.yml" autocapitalize="off" spellcheck="false">
+        </div>
+        <div class="field">
+          <label class="flabel">分支 / ref</label>
+          <input id="relay-ref" value="main" autocapitalize="off" spellcheck="false">
+        </div>
+      </div>
+      <div class="actions" style="margin-top:10px">
+        <button class="btn" id="relay-preview-btn">预览源站链接</button>
+        <button class="btn primary" id="relay-fire-btn">触发下载</button>
+      </div>
+      <div class="final-box" id="relay-preview-box" hidden>
+        <div class="muted">固定源站链接（发布到 ci-latest 的产物）</div>
+        <div class="url" id="relay-preview-url"></div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-title">
+        <span>选择镜像</span>
+        <span class="right"><span class="relay-step">2</span><button class="btn small" id="relay-speed-btn">测速选优</button></span>
+      </div>
+      <p class="muted">前端并发测速，不占后端看门狗。选中项同步到上方「Release 下载」的镜像前缀。</p>
+      <div class="mirror-list" id="relay-mirror-list"></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-title">
+        <span>查询状态</span>
+        <span class="right"><span class="relay-step">3</span><button class="btn small" id="relay-refresh-btn">刷新</button></span>
+      </div>
+      <p class="muted">手动刷新，completed + success 即可下载。</p>
+      <ul class="runs" id="relay-runs" style="margin-top:10px"></ul>
+    </section>
+
+    <section class="panel">
+      <div class="panel-title"><span>加速下载链接</span><span class="relay-step">4</span></div>
+      <div class="final-box">
+        <div class="url" id="relay-final-url">先触发下载并选好镜像</div>
+      </div>
+      <div class="link-box">
+        <input id="relay-final-copy" readonly>
+        <button class="btn small" id="relay-copy-btn">复制</button>
+      </div>
+    </section>
+  </div><!-- /tab-relay -->
 </main>
 
 <div class="modal-overlay" id="wf-modal">
@@ -355,6 +440,7 @@ const S = {
   pendingInputs: null, mirror: 'https://gh-proxy.com/', releases: [], tab: 'release',
   wfLoaded: false, tokenSet: false, includePrerelease: false,
   tree: null, treeRef: '', treeFilter: '', currentFile: null,
+  relayAsset: '', relayMirrors: [], relayChosen: '', relayAssetBase: '',
 };
 
 function esc(s){
@@ -966,6 +1052,7 @@ function switchTab(name){
   $('tab-release').hidden = (name !== 'release');
   $('tab-code').hidden = (name !== 'code');
   $('tab-wf').hidden = (name !== 'wf');
+  $('tab-relay').hidden = (name !== 'relay');
   flash('');
   if(name === 'wf' && !S.wfLoaded) maybeLoadWorkflow();
   if(name === 'code' && !S.tree && !S.tokenSet) flash('先保存 Token，再加载文件树', 'warn');
@@ -988,6 +1075,206 @@ function buildDownloadUrl(raw){
   const prefix = ($('mirror').value || '').trim();
   return prefix ? prefix + raw : raw;
 }
+
+// ─── 中转下载：直链 → Actions → ci-latest → 镜像加速取回 ───
+// 触发/查询直接复用 api/dispatch 与 api/runs，后端只需填 repo/workflow/ref/inputs。
+const RELAY_NODE_POOL = 'https://hubp.tbedu.top/nodes.json';
+const RELAY_FALLBACK = ['https://ghfast.top/', 'https://gh-proxy.com/'];
+const RELAY_PROBE = 'https://raw.githubusercontent.com/connectbot/connectbot/main/README.md';
+const RELAY_SPEED_LIMIT = 2;   // 单次探测封顶秒数
+
+// 从直链末段推导安全文件名，与 download.yml 的 derive_name 兜底一致
+function relayDeriveName(raw){
+  let path = String(raw || '').split('?')[0].split('#')[0];
+  let name = path.replace(/\/+$/, '').split('/').pop() || '';
+  name = name.replace(/[^A-Za-z0-9._-]/g, '_').replace(/^[._]+|[._]+$/g, '');
+  return name || 'download';
+}
+
+function relayAssetUrl(){
+  const repo = parseRepo($('repo').value);
+  let name = ($('relay-name').value || '').trim() || relayDeriveName($('relay-url').value);
+  if(!repo) return '';
+  return 'https://github.com/' + repo + '/releases/download/ci-latest/' + name;
+}
+
+function renderRelayFinal(){
+  let asset = S.relayAsset;
+  if(!asset && S.relayAssetBase){
+    const name = ($('relay-name').value || '').trim() || relayDeriveName($('relay-url').value);
+    asset = S.relayAssetBase + name;
+  }
+  if(!asset){
+    $('relay-final-url').textContent = '先触发下载并选好镜像';
+    $('relay-final-copy').value = '';
+    return;
+  }
+  const full = buildDownloadUrl(asset);
+  $('relay-final-url').textContent = full;
+  $('relay-final-copy').value = full;
+}
+
+$('relay-preview-btn').onclick = () => {
+  const url = ($('relay-url').value || '').trim();
+  if(!/^https?:\/\/\S+$/i.test(url)){ flash('目标必须是 http/https 直链', 'err'); return; }
+  if(!$('relay-name').value.trim()) $('relay-name').placeholder = '自动: ' + relayDeriveName(url);
+  const asset = relayAssetUrl();
+  if(!asset){ flash('先在上方填写中转仓库', 'warn'); return; }
+  S.relayAsset = asset;
+  $('relay-preview-box').hidden = false;
+  $('relay-preview-url').textContent = asset;
+  renderRelayFinal();
+  flash('源站固定链接已生成', 'ok');
+};
+
+$('relay-fire-btn').onclick = async () => {
+  const repo = parseRepo($('repo').value);
+  if(!repo){ flash('先在上方填写中转仓库', 'warn'); return; }
+  const url = ($('relay-url').value || '').trim();
+  if(!/^https?:\/\/\S+$/i.test(url)){ flash('目标必须是 http/https 直链', 'err'); return; }
+  let name = ($('relay-name').value || '').trim() || relayDeriveName(url);
+  if(!/^[A-Za-z0-9._-]+$/.test(name)){ flash('产物名只允许字母、数字、点、横线、下划线', 'err'); return; }
+  const workflow = ($('relay-workflow').value || '').trim() || 'download.yml';
+  if(!/^[A-Za-z0-9._/-]+$/.test(workflow)){ flash('工作流文件名不合法', 'err'); return; }
+  const ref = ($('relay-ref').value || '').trim() || 'main';
+  if(!/^[A-Za-z0-9._/-]+$/.test(ref)){ flash('ref 不合法', 'err'); return; }
+  const btn = $('relay-fire-btn');
+  busy(btn, true, '触发中…');
+  try{
+    const d = await api('api/dispatch', {
+      method: 'POST',
+      body: JSON.stringify({
+        repo, workflow, ref,
+        inputs: {url, name},
+      }),
+    });
+    S.relayAsset = 'https://github.com/' + repo + '/releases/download/ci-latest/' + name;
+    $('relay-preview-box').hidden = false;
+    $('relay-preview-url').textContent = S.relayAsset;
+    flash(d.message || '已触发下载', 'ok');
+    renderRelayFinal();
+    await relayRefreshRuns();
+  }catch(e){
+    flash('触发失败：' + e.message, 'err');
+  }finally{
+    busy(btn, false, '触发下载');
+  }
+};
+
+// 前端并发探测小文件计时；no-cors 只看能否到达与耗时
+function relayProbe(prefix){
+  const t0 = performance.now();
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), RELAY_SPEED_LIMIT * 1000);
+  return fetch(prefix + RELAY_PROBE, {mode: 'no-cors', signal: ctl.signal, cache: 'no-store'})
+    .then(() => (performance.now() - t0) / 1000)
+    .catch(() => null)
+    .finally(() => clearTimeout(timer));
+}
+
+function renderRelayMirrors(){
+  const box = $('relay-mirror-list');
+  box.innerHTML = S.relayMirrors.map((m, i) => {
+    const cls = m.ms == null ? 'dead' : (m.ms < 1 ? 'fast' : 'slow');
+    const active = m.host === S.relayChosen ? ' active' : '';
+    return `<div class="mirror-opt${active}" data-i="${i}">` +
+      `<span class="dot ${cls}"></span>` +
+      `<span class="host">${esc(m.host)}</span>` +
+      `<span class="ms">${m.ms == null ? '超时' : m.ms.toFixed(2) + 's'}</span></div>`;
+  }).join('');
+  box.querySelectorAll('.mirror-opt').forEach(el => {
+    el.onclick = () => {
+      const m = S.relayMirrors[Number(el.dataset.i)];
+      S.relayChosen = (S.relayChosen === m.host ? '' : m.host);
+      $('mirror').value = S.relayChosen;              // 同步到全局镜像前缀
+      updateMirrorPreview();
+      renderReleases();
+      renderRelayMirrors();
+      renderRelayFinal();
+    };
+  });
+}
+
+$('relay-speed-btn').onclick = async () => {
+  const btn = $('relay-speed-btn');
+  busy(btn, true, '测速中…');
+  flash('测速中（单次最多 ' + RELAY_SPEED_LIMIT + 's）…', 'warn');
+  let list = RELAY_FALLBACK.slice();
+  try{
+    const r = await fetch(RELAY_NODE_POOL);
+    const j = await r.json();
+    const raw = JSON.stringify(j).match(/"[^"]+"/g) || [];
+    let hosts = raw.map(s => s.slice(1, -1))
+      .filter(h => /^[a-zA-Z0-9._-]+\.[a-zA-Z]{2,}(\/[a-zA-Z0-9._-]+)*$/.test(h))
+      .filter(h => h.indexOf('gh.bytes.dpdns.org') < 0)
+      .slice(0, 24).map(h => 'https://' + h + '/');
+    list = Array.from(new Set(hosts.concat(RELAY_FALLBACK)));
+  }catch(_){ /* 节点池不可达时用兜底 */ }
+  try{
+    const res = await Promise.all(list.map(p => relayProbe(p).then(ms => ({host: p, ms}))));
+    S.relayMirrors = res.filter(m => m.ms != null).sort((a, b) => a.ms - b.ms).slice(0, 10);
+    if(!S.relayMirrors.length){
+      flash('没有可用镜像，将用直连', 'warn');
+    }else{
+      S.relayChosen = S.relayMirrors[0].host;
+      $('mirror').value = S.relayChosen;              // 最快项同步到全局镜像前缀
+      updateMirrorPreview();
+      renderReleases();
+      flash('测速完成，已选最快：' + S.relayChosen, 'ok');
+    }
+    renderRelayMirrors();
+    renderRelayFinal();
+  }catch(e){
+    flash('测速失败：' + e.message, 'err');
+  }finally{
+    busy(btn, false, '测速选优');
+  }
+};
+
+async function relayRefreshRuns(){
+  const repo = parseRepo($('repo').value);
+  if(!repo){ flash('先在上方填写中转仓库', 'warn'); return; }
+  const workflow = ($('relay-workflow').value || '').trim() || 'download.yml';
+  const btn = $('relay-refresh-btn');
+  busy(btn, true, '刷新中…');
+  try{
+    const d = await api('api/runs?repo=' + encodeURIComponent(repo) +
+      '&workflow=' + encodeURIComponent(workflow) + '&count=8');
+    S.relayAssetBase = 'https://github.com/' + repo + '/releases/download/ci-latest/';
+    const ul = $('relay-runs');
+    const runs = d.runs || [];
+    ul.innerHTML = runs.length ? runs.map(run =>
+      `<li class="run-item"><span class="dot ${runClass(run)}"></span>` +
+      `<div class="run-main"><div class="run-title">${esc(runText(run))}</div>` +
+      `<div class="run-meta">#${esc(String(run.id))} · ${esc(run.branch || '')} · ${esc(run.at || '')}</div></div>` +
+      (run.url ? `<a class="run-link" href="${esc(run.url)}" target="_blank" rel="noopener">↗</a>` : '') +
+      `</li>`).join('') : '<li class="empty">还没有运行记录</li>';
+    renderRelayFinal();
+    flash('运行状态已更新', 'ok');
+  }catch(e){
+    flash('查询失败：' + e.message, 'err');
+  }finally{
+    busy(btn, false, '刷新');
+  }
+}
+
+$('relay-refresh-btn').onclick = relayRefreshRuns;
+
+$('relay-copy-btn').onclick = () => {
+  const v = $('relay-final-copy').value;
+  if(!v) return;
+  if(navigator.clipboard){
+    navigator.clipboard.writeText(v).then(() => flash('已复制', 'ok'))
+      .catch(() => relayFallbackCopy());
+  }else{
+    relayFallbackCopy();
+  }
+  function relayFallbackCopy(){
+    $('relay-final-copy').select();
+    document.execCommand('copy');
+    flash('已复制', 'ok');
+  }
+};
 
 // ─── 文件浏览：扁平 entries → 目录树 → 点文件看内容 ───
 
@@ -1253,6 +1540,9 @@ async function loadState(){
     S.mirror = d.mirror || 'https://gh-proxy.com/';
     $('mirror').value = S.mirror;
     updateMirrorPreview();
+    S.relayChosen = S.mirror;
+    renderRelayMirrors();
+    renderRelayFinal();
     S.includePrerelease = Boolean(d.include_prerelease);
     $('include-prerelease').checked = S.includePrerelease;
     S.tokenSet = Boolean(d.token_set);
@@ -1302,7 +1592,16 @@ $('reset-mirror').onclick = () => {
   updateMirrorPreview();
   renderReleases();
 };
-$('mirror').addEventListener('input', () => { updateMirrorPreview(); renderReleases(); });
+$('mirror').addEventListener('input', () => {
+  updateMirrorPreview();
+  renderReleases();
+  S.relayChosen = ($('mirror').value || '').trim();
+  renderRelayMirrors();
+  renderRelayFinal();
+});
+
+$('relay-url').addEventListener('input', renderRelayFinal);
+$('relay-name').addEventListener('input', renderRelayFinal);
 
 loadState();
 </script>

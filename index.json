@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "Potential 扩展仓库",
-  "updated": "2026-12-05",
+  "updated": "2026-12-10",
   "extensions": [
     {
       "id": "example-remote-demo",
@@ -358,6 +358,28 @@
         "port"
       ],
       "path": "lan-text",
+      "files": [
+        "manifest.json",
+        "main.py",
+        "web/index.html",
+        "icon.svg"
+      ]
+    },
+    {
+      "id": "m3u8-downloader",
+      "name": "m3u8 下载器",
+      "version": "1.0.0",
+      "description": "把 HLS/m3u8 视频下载并拼成 .ts：多码率选择、可配置并发、断点续传、AES-128 解密，不转码",
+      "color": "#3D7BFF",
+      "permissions": [
+        "net",
+        "storage",
+        "notify"
+      ],
+      "deps": [
+        "cryptography"
+      ],
+      "path": "m3u8-downloader",
       "files": [
         "manifest.json",
         "main.py",

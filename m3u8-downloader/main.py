@@ -1,0 +1,423 @@
+"""m3u8 下载器：把 HLS 分片拼成一个 .ts 文件，不做 mp4 转码。
+
+下载在自建线程里跑，HTTP handler 只负责启动/查询/停止并立刻返回，避开 5 秒看门狗。
+分片并发下载到私有目录作为缓冲，随后按序号逐片 ctx.vfs.append_bytes 追加到
+目标文件——内存里同时只有一片，不做整文件聚合。已提交的分片随即删除。
+断点续传靠 committed 计数：目标文件已有前 N 片，恢复时从第 N 片继续追加。
+
+加密流：AES-128 / CBC / PKCS7，key 可自动取，也可在页面里手动填（hex 或 base64）。
+
+依赖框架能力：vfs.append_bytes（MountBridge.appendBytes / LocalDirIO.append_bytes）。
+"""
+
+import base64
+import hashlib
+import json
+import os
+import re
+import shutil
+import threading
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from urllib.parse import urljoin
+
+_ctx = None
+_lock = threading.RLock()
+_jobs = OrderedDict()
+_pool = None
+SEG_ROOT = "segments"
+MAX_JOBS = 30
+KV_JOBS = "m3u8.jobs"
+
+
+# ---------------------------------------------------------------- 小工具
+
+def _log(msg):
+    try:
+        _ctx.log(msg)
+    except Exception:
+        pass
+
+
+def _attrs(line):
+    body = line.split(":", 1)[1] if ":" in line else ""
+    out = {}
+    for m in re.finditer(r"([A-Z0-9\-]+)=(\"[^\"]*\"|[^,]*)", body):
+        out[m.group(1)] = m.group(2).strip().strip('"')
+    return out
+
+
+def _fetch_text(url):
+    r = _ctx.http.get(url, timeout=(5, 20))
+    r.raise_for_status()
+    return r.text
+
+
+def _fetch_bytes(url):
+    r = _ctx.http.get(url, timeout=(5, 30))
+    r.raise_for_status()
+    return r.content
+
+
+def _is_master(text):
+    return "#EXT-X-STREAM-INF" in text
+
+
+def _parse_master(text, base):
+    lines = [l.strip() for l in text.splitlines()]
+    out = []
+    for i, line in enumerate(lines):
+        if line.startswith("#EXT-X-STREAM-INF:") and i + 1 < len(lines):
+            nxt = lines[i + 1]
+            if not nxt or nxt.startswith("#"):
+                continue
+            a = _attrs(line)
+            bw = a.get("BANDWIDTH", "")
+            res = a.get("RESOLUTION", "")
+            kbps = str(int(bw) // 1000) if bw.isdigit() else "?"
+            out.append({
+                "url": urljoin(base, nxt),
+                "bandwidth": int(bw) if bw.isdigit() else 0,
+                "resolution": res,
+                "label": (res + " · " if res else "") + kbps + " kbps",
+            })
+    return out
+
+
+def _parse_media(text, base):
+    lines = [l.strip() for l in text.splitlines() if l.strip()]
+    seq = 0
+    key = None
+    segs = OrderedDict()
+    for line in lines:
+        if line.startswith("#EXT-X-MEDIA-SEQUENCE:"):
+            try:
+                seq = int(line.split(":", 1)[1].strip())
+            except ValueError:
+                pass
+        elif line.startswith("#EXT-X-KEY:"):
+            a = _attrs(line)
+            if a.get("METHOD", "NONE").upper() == "AES-128" and a.get("URI"):
+                key = {"uri": urljoin(base, a["URI"]), "iv": a.get("IV", "")}
+            else:
+                key = None
+        elif line.startswith("#"):
+            continue
+        else:
+            segs[len(segs)] = urljoin(base, line)
+    return {"sequence": seq, "key": key, "segments": segs}
+
+
+def _parse_custom_key(text):
+    s = (text or "").strip()
+    if not s:
+        return None
+    try:
+        if s.lower().startswith("0x"):
+            b = bytes.fromhex(s[2:])
+        elif re.fullmatch(r"[0-9a-fA-F]{32}", s):
+            b = bytes.fromhex(s)
+        else:
+            b = base64.b64decode(s)
+        return b if len(b) == 16 else None
+    except Exception:
+        return None
+
+
+def _decrypt(data, key_bytes, iv_hex, seq):
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+    if iv_hex:
+        h = iv_hex[2:] if iv_hex.lower().startswith("0x") else iv_hex
+        iv = bytes.fromhex(h)
+    else:
+        iv = seq.to_bytes(16, "big")
+    dec = Cipher(algorithms.AES(key_bytes), modes.CBC(iv)).decryptor()
+    out = dec.update(data) + dec.finalize()
+    if out:
+        pad = out[-1]
+        if 1 <= pad <= 16:
+            out = out[:-pad]
+    return out
+
+
+def _job_id(url, out):
+    return hashlib.md5((url + "|" + out).encode("utf-8")).hexdigest()[:12]
+
+
+def _public(job):
+    return {
+        "id": job["id"], "url": job["url"], "out": job["out"],
+        "status": job["status"], "total": job["total"], "done": job["done"],
+        "bytes": job.get("bytes", 0), "error": job.get("error", ""),
+        "encrypted": bool(job.get("key_b")), "threads": job.get("threads", 4),
+        "started": job.get("started", 0), "finished": job.get("finished", 0),
+    }
+
+
+def _persist():
+    data = []
+    for j in list(_jobs.values())[-MAX_JOBS:]:
+        item = {k: v for k, v in j.items() if k not in ("stop", "pool", "key_b")}
+        item["key_b"] = j["key_b"].hex() if j.get("key_b") else ""
+        item["segments"] = list(j["segments"].values())
+        data.append(item)
+    try:
+        _ctx.kv.set(KV_JOBS, data)
+    except Exception as e:
+        _log("persist: %s" % e)
+
+
+def _restore():
+    try:
+        data = _ctx.kv.get(KV_JOBS, []) or []
+    except Exception:
+        return
+    for item in data:
+        try:
+            kb = bytes.fromhex(item.pop("key_b", "")) if item.get("key_b") else None
+            urls = item.pop("segments", [])
+            segs = OrderedDict((i, u) for i, u in enumerate(urls))
+            item["key_b"] = kb
+            item["segments"] = segs
+            item["stop"] = threading.Event()
+            item.setdefault("committed", 0)
+            if item.get("status") in ("downloading", "appending", "merging", "queued"):
+                item["status"] = "stopped"
+            _jobs[item["id"]] = item
+        except Exception as e:
+            _log("restore: %s" % e)
+
+
+# ---------------------------------------------------------------- 下载线程
+
+def _seg_path(jid, seq):
+    return "%s/%s/%06d.ts" % (SEG_ROOT, jid, seq)
+
+
+def _pull_one(job, seq, url):
+    rel = _seg_path(job["id"], seq)
+    disk = _ctx.fs.path(rel)
+    if os.path.exists(disk) and os.path.getsize(disk) > 0:
+        return True
+    data = _fetch_bytes(url)
+    if job.get("key_b"):
+        data = _decrypt(data, job["key_b"], job.get("iv", ""), seq)
+    os.makedirs(os.path.dirname(disk), exist_ok=True)
+    tmp = disk + ".part"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, disk)
+    return True
+
+
+def _run(job):
+    jid = job["id"]
+    try:
+        job["started"] = int(__import__("time").time())
+        committed = job.get("committed", 0)
+
+        # A fresh job starts with an empty target. A resumed job keeps the
+        # bytes already appended and continues from where it stopped.
+        if committed == 0:
+            _ctx.vfs.write_bytes(job["out"], b"")
+
+        # 阶段一：并发把分片拉到私有缓冲。已有文件的分片跳过（断点续传）。
+        job["status"] = "downloading"
+        _persist()
+        with ThreadPoolExecutor(max_workers=job["threads"]) as ex:
+            futs = [ex.submit(_pull_one, job, seq, url)
+                    for seq, url in job["segments"].items()]
+            for fut in as_completed(futs):
+                if job["stop"].is_set():
+                    break
+                fut.result()
+                with _lock:
+                    job["done"] += 1
+                    _persist()
+
+        if job["stop"].is_set():
+            job["status"] = "stopped"
+            _persist()
+            return
+
+        # 阶段二：按序号逐片追加到目标。每片读进内存→append→删缓冲，
+        # 内存里同时只有一片，目标文件从不整块聚合。
+        job["status"] = "appending"
+        _persist()
+        total = len(job["segments"])
+        for seq in range(committed, total):
+            if job["stop"].is_set():
+                break
+            src = _ctx.fs.path(_seg_path(jid, seq))
+            with open(src, "rb") as f:
+                chunk = f.read()
+            _ctx.vfs.append_bytes(job["out"], chunk)
+            del chunk
+            os.remove(src)                       # 提交后释放缓冲
+            committed = seq + 1
+            with _lock:
+                job["committed"] = committed
+                job["bytes"] = job.get("bytes", 0) + 0  # 下面用 vfs.size 校正
+                _persist()
+
+        if job["stop"].is_set():
+            job["status"] = "stopped"
+            _persist()
+            return
+
+        try:
+            job["bytes"] = _ctx.vfs.size(job["out"])
+        except Exception:
+            pass
+        job["status"] = "done"
+        job["finished"] = int(__import__("time").time())
+        _persist()
+        try:
+            _ctx.notify("m3u8 下载完成", os.path.basename(job["out"]))
+        except Exception as e:
+            _log("notify: %s" % e)
+    except Exception as e:
+        job["status"] = "error"
+        job["error"] = str(e)[:300]
+        _persist()
+        _log("job %s: %s" % (jid, job["error"]))
+
+
+# ---------------------------------------------------------------- 对外接口
+
+def setup(ctx):
+    global _ctx, _pool
+    _ctx = ctx
+    _pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="m3u8")
+    _restore()
+
+    def probe(url=""):
+        url = (url or "").strip()
+        if not url:
+            return {"ok": False, "error": "请填 m3u8 地址"}
+        try:
+            text = _fetch_text(url)
+        except Exception as e:
+            return {"ok": False, "error": "拉取失败：%s" % e}
+        if _is_master(text):
+            variants = _parse_master(text, url)
+            if not variants:
+                return {"ok": False, "error": "没有解析到码率"}
+            return {"ok": True, "master": True, "variants": variants}
+        media = _parse_media(text, url)
+        if not media["segments"]:
+            return {"ok": False, "error": "没有解析到分片"}
+        return {"ok": True, "master": False, "variants": [
+            {"url": url, "label": "默认（%d 片）" % len(media["segments"])}],
+            "count": len(media["segments"]), "encrypted": bool(media["key"])}
+
+    def start(url="", out="", threads=4, key=""):
+        url = (url or "").strip()
+        out = (out or "").strip()
+        if not url:
+            return {"ok": False, "error": "请填 m3u8 地址"}
+        if not out.startswith("/"):
+            return {"ok": False, "error": "请填以 / 开头的输出路径（无默认值）"}
+        try:
+            n = max(1, min(16, int(threads)))
+        except (ValueError, TypeError):
+            n = 4
+
+        jid = _job_id(url, out)
+        with _lock:
+            old = _jobs.get(jid)
+            if old and old["status"] in ("downloading", "appending", "merging", "queued"):
+                return {"ok": False, "error": "这个任务正在下载中"}
+
+            # 续传：目标文件已有 committed 片，缓冲目录里还有 done-committed 片。
+            # 沿用旧任务的分片表/key/committed，只按实际缓冲文件数校准 done。
+            if old and old.get("committed", 0) > 0 and old["status"] in ("stopped", "error"):
+                job = old
+                job["status"] = "queued"
+                job["error"] = ""
+                job["threads"] = n
+                job["stop"] = threading.Event()
+                segdir = _ctx.fs.path("%s/%s" % (SEG_ROOT, jid))
+                job["done"] = len([f for f in os.listdir(segdir)
+                                   if f.endswith(".ts")]) if os.path.isdir(segdir) else 0
+            else:
+                try:
+                    media = _parse_media(_fetch_text(url), url)
+                except Exception as e:
+                    return {"ok": False, "error": "解析失败：%s" % e}
+                if not media["segments"]:
+                    return {"ok": False, "error": "没有解析到分片"}
+
+                key_b = _parse_custom_key(key)
+                iv = ""
+                if not key_b and media["key"]:
+                    try:
+                        key_b = _fetch_bytes(media["key"]["uri"])
+                        iv = media["key"].get("iv", "")
+                        if len(key_b) != 16:
+                            return {"ok": False, "error": "自动获取的 key 不是 16 字节，请手动填写"}
+                    except Exception as e:
+                        return {"ok": False, "error": "获取解密 key 失败，请手动填写 key：%s" % e}
+                if media["key"] and not key_b:
+                    return {"ok": False, "error": "流已加密，请填 16 字节 key（hex 或 base64）"}
+
+                job = {
+                    "id": jid, "url": url, "out": out,
+                    "status": "queued", "total": len(media["segments"]), "done": 0,
+                    "committed": 0,
+                    "bytes": 0, "error": "", "threads": n,
+                    "segments": media["segments"], "sequence": media["sequence"],
+                    "key_b": key_b, "iv": iv,
+                    "stop": threading.Event(), "started": 0, "finished": 0,
+                }
+            _jobs[jid] = job
+            _jobs.move_to_end(jid)
+            while len(_jobs) > MAX_JOBS:
+                _jobs.popitem(last=False)
+            _persist()
+            _pool.submit(_run, job)
+        return {"ok": True, "id": jid, "count": job["total"]}
+
+    def status():
+        with _lock:
+            return {"ok": True, "jobs": [_public(j) for j in reversed(_jobs.values())]}
+
+    def stop(id=""):
+        with _lock:
+            job = _jobs.get(id)
+            if not job:
+                return {"ok": False, "error": "没有这个任务"}
+            job["stop"].set()
+            if job["status"] == "queued":
+                job["status"] = "stopped"
+            return {"ok": True}
+
+    def clear(id=""):
+        with _lock:
+            job = _jobs.get(id)
+            if not job:
+                return {"ok": False, "error": "没有这个任务"}
+            job["stop"].set()
+            _jobs.pop(id, None)
+        shutil.rmtree(_ctx.fs.path("%s/%s" % (SEG_ROOT, id)), ignore_errors=True)
+        _persist()
+        return {"ok": True}
+
+    ctx.route.get("/probe", probe)
+    ctx.route.post("/start", start)
+    ctx.route.get("/status", status)
+    ctx.route.post("/stop", stop)
+    ctx.route.post("/clear", clear)
+
+
+def teardown(ctx=None):
+    global _pool
+    for j in list(_jobs.values()):
+        try:
+            j["stop"].set()
+        except Exception:
+            pass
+    if _pool:
+        _pool.shutdown(wait=False)
+        _pool = None

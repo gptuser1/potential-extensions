@@ -104,6 +104,13 @@ code{font:12px ui-monospace,Menlo,monospace;color:var(--dim)}
     <p class="muted" id="emptyHint">还没有任务</p>
   </div>
 
+  <div class="panel">
+    <div class="pt">私有缓存 <button class="btn small" id="cacheRefreshBtn">刷新</button></div>
+    <div id="cacheList"></div>
+    <p class="muted" id="cacheEmpty">没有缓存分片</p>
+    <p class="muted">这里是下载中的分片缓冲（扩展私有目录）。失败任务的缓冲可用于续传；“清除”只删缓冲，不影响已写出的目标文件。</p>
+  </div>
+
   <details>
     <summary>怎么用 / 说明</summary>
     <p class="muted">1. 粘贴 m3u8 地址，点“解析码率”。多码率时选一条（不选则默认第一条）。<br>
@@ -230,6 +237,39 @@ function renderJobs(list){
   });
 }
 
+function renderCache(items){
+  const box = $("cacheList");
+  box.innerHTML = "";
+  $("cacheEmpty").hidden = items.length > 0;
+  items.forEach(it => {
+    const mb = (it.bytes/1048576).toFixed(1);
+    const d = document.createElement("div");
+    d.className = "job";
+    d.innerHTML =
+      '<div class="top"><span class="name"></span><span class="tag">' + it.count + ' 片 · ' + mb + ' MB</span></div>' +
+      '<div class="meta">' + (it.name || it.id) + '</div>' +
+      '<div class="actions" style="margin-top:8px"></div>';
+    d.querySelector(".name").textContent = it.name || ("任务 " + it.id);
+    const del = document.createElement("button");
+    del.className = "btn small danger"; del.textContent = "清除缓存";
+    del.onclick = async () => {
+      await api("/clear_cache", {id:it.id});
+      refreshCache();
+    };
+    d.querySelector(".actions").appendChild(del);
+    box.appendChild(d);
+  });
+}
+
+async function refreshCache(){
+  try {
+    const r = await api("/cache");
+    if (r.ok) renderCache(r.items || []);
+  } catch(e){}
+}
+
+function refreshAll(){ refreshJobs(); refreshCache(); }
+
 async function refreshJobs(){
   try {
     const r = await api("/status");
@@ -237,10 +277,11 @@ async function refreshJobs(){
   } catch(e){}
 }
 
-$("refreshBtn").onclick = refreshJobs;
-window.__onShow = refreshJobs;
-setInterval(refreshJobs, 2000);
-refreshJobs();
+$("refreshBtn").onclick = refreshAll;
+$("cacheRefreshBtn").onclick = refreshCache;
+window.__onShow = refreshAll;
+setInterval(refreshAll, 2000);
+refreshAll();
 </script>
 </body>
 </html>

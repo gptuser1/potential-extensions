@@ -449,11 +449,47 @@ def setup(ctx):
         _persist()
         return {"ok": True}
 
+    def cache():
+        """列出私有目录里各任务的缓冲分片：数量、大小、时间，供排查续传。"""
+        out = []
+        try:
+            roots = _ctx.fs.list(SEG_ROOT) or []
+        except Exception:
+            roots = []
+        for d in roots:
+            if not d.get("dir"):
+                continue
+            jid = d["name"]
+            rel = "%s/%s" % (SEG_ROOT, jid)
+            try:
+                parts = _ctx.fs.list(rel) or []
+            except Exception:
+                parts = []
+            files = [p for p in parts if not p.get("dir") and
+                     (p.get("name", "").endswith(".ts") or p.get("name", "").endswith(".part"))]
+            out.append({
+                "id": jid,
+                "count": len(files),
+                "bytes": sum(int(p.get("size", 0)) for p in files),
+                "mtime": max([int(p.get("mtime", 0)) for p in files] or [d.get("mtime", 0)]),
+                "name": os.path.basename(_jobs[jid]["out"]) if jid in _jobs else "",
+            })
+        out.sort(key=lambda x: x["mtime"], reverse=True)
+        return {"ok": True, "items": out, "count": len(out)}
+
+    def clear_cache(id=""):
+        if not id or "/" in id or ".." in id:
+            return {"ok": False, "error": "无效的任务 id"}
+        shutil.rmtree(_ctx.fs.path("%s/%s" % (SEG_ROOT, id)), ignore_errors=True)
+        return {"ok": True}
+
     ctx.route.post("/probe", probe)
     ctx.route.post("/start", start)
     ctx.route.get("/status", status)
     ctx.route.post("/stop", stop)
     ctx.route.post("/clear", clear)
+    ctx.route.get("/cache", cache)
+    ctx.route.post("/clear_cache", clear_cache)
 
 
 def teardown(ctx=None):

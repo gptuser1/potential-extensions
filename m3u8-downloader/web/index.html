@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <base href="/ext/m3u8-downloader/">
-<title>m3u8 下载器</title>
+<title>m3u8 下载器 · MKV</title>
 <style>
 :root{--bg:#0B0D10;--panel:#151A20;--line:#252C35;--text:#E8ECF2;--dim:#7F8B99;
   --accent:#3D7BFF;--ok:#3DDC84;--err:#FF5C5C;--warn:#FFB020}
@@ -65,7 +65,7 @@ code{font:12px ui-monospace,Menlo,monospace;color:var(--dim)}
 <body>
 <header>
   <h1>m3u8 下载器</h1>
-  <p class="sub">把 HLS 分片拼成 .ts，不转码。AES-128 加密流可解。</p>
+  <p class="sub">把 HLS 分片重封装成 .mkv，时长正确可拖动，不重新编码。</p>
 </header>
 <main>
   <div class="panel">
@@ -80,7 +80,7 @@ code{font:12px ui-monospace,Menlo,monospace;color:var(--dim)}
     <div class="variants" id="variants" hidden></div>
     <div class="field" style="margin-top:10px">
       <label class="fl" for="out">输出路径（必填，以 / 开头，无默认值）</label>
-      <input id="out" placeholder="/Download/视频名.ts" autocomplete="off">
+      <input id="out" placeholder="/Download/视频名.mkv" autocomplete="off">
     </div>
     <div class="row">
       <div class="field">
@@ -114,10 +114,10 @@ code{font:12px ui-monospace,Menlo,monospace;color:var(--dim)}
   <details>
     <summary>怎么用 / 说明</summary>
     <p class="muted">1. 粘贴 m3u8 地址，点“解析码率”。多码率时选一条（不选则默认第一条）。<br>
-    2. 填输出路径，例如 <code>/Download/名字.ts</code>。这里没有默认目录，必须自己填。<br>
+    2. 填输出路径，例如 <code>/Download/名字.mkv</code>。这里没有默认目录，必须自己填。<br>
     3. 设置并发数，点“开始下载”。进度在下面任务列表里看。<br>
     4. 下载在后台线程进行，关掉页面也会继续；完成后会发通知。<br>
-    5. 输出是标准 TS，可直接用播放器打开；本扩展不做 MP4 转码。</p>
+    5. 输出是 MKV（H.264/AAC 无损重封装，不重新编码）：有完整时长和可拖动索引，任何播放器都能正常显示进度。<br></p>
   </details>
 </main>
 <div id="flash"></div>

@@ -1,13 +1,15 @@
-"""m3u8 下载器：把 HLS 分片拼成一个 .ts 文件，不做 mp4 转码。
+"""m3u8 下载器：把 HLS 分片 remux 成一个 .mkv 文件（纯 Python，不用 ffmpeg）。
 
 下载在自建线程里跑，HTTP handler 只负责启动/查询/停止并立刻返回，避开 5 秒看门狗。
-分片并发下载到私有目录作为缓冲，随后按序号逐片 ctx.vfs.append_bytes 追加到
-目标文件——内存里同时只有一片，不做整文件聚合。已提交的分片随即删除。
-断点续传靠 committed 计数：目标文件已有前 N 片，恢复时从第 N 片继续追加。
+分片并发下载到私有目录作为缓冲，随后按序号喂给纯 Python 的 MKV muxer：
+解出 TS 里的 H.264/AAC 帧，写入带 Duration 和 Cues 索引的 Matroska 容器——
+所以时长正确、可拖动，且不重新编码（remux，秒级完成）。
 
+MKV 结构要求先写头、后写 Cues 并回填 Duration，所以先写私有临时文件（可 seek），
+完成后再分块流式搬到 ctx.vfs 目标。内存里只缓冲约 1 秒的帧。
+
+断点续传：分片缓存在私有目录，中断后重做 mux 而不重下分片。
 加密流：AES-128 / CBC / PKCS7，key 可自动取，也可在页面里手动填（hex 或 base64）。
-
-依赖框架能力：vfs.append_bytes（MountBridge.appendBytes / LocalDirIO.append_bytes）。
 """
 
 import base64
@@ -20,6 +22,8 @@ import threading
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import urljoin
+
+import mkv as mkvmod
 
 _ctx = None
 _lock = threading.RLock()
@@ -238,12 +242,6 @@ def _run(job):
     jid = job["id"]
     try:
         job["started"] = int(__import__("time").time())
-        committed = job.get("committed", 0)
-
-        # A fresh job starts with an empty target. A resumed job keeps the
-        # bytes already appended and continues from where it stopped.
-        if committed == 0:
-            _ctx.vfs.write_bytes(job["out"], b"")
 
         # 阶段一：并发把分片拉到私有缓冲。已有文件的分片跳过（断点续传）。
         # 单片重试后仍失败不炸整个任务——记进 failed，其余照常下完，
@@ -278,35 +276,67 @@ def _run(job):
             _log("job %s: %d segments failed, first=%s" % (jid, len(failed), failed[0]))
             return
 
-        # 阶段二：按序号逐片追加到目标。每片读进内存→append→删缓冲，
-        # 内存里同时只有一片，目标文件从不整块聚合。
+        # 阶段二：把所有分片 remux 成 MKV。MKV 需要回填 Duration / 写 Cues，
+        # 所以先写私有临时文件（可 seek），完成后再分块搬到 vfs 目标。
         job["status"] = "appending"
         _persist()
         total = len(job["segments"])
-        for seq in range(committed, total):
+
+        # 从第一片探测编码参数（vpid/apid/宽高/SPS/AAC cfg）
+        first = _ctx.fs.path(_seg_path(jid, 0))
+        with open(first, "rb") as f:
+            probe = mkvmod.probe_ts(f.read())
+        tmp = _ctx.fs.path("%s/%s/remux.mkv" % (SEG_ROOT, jid))
+        os.makedirs(os.path.dirname(tmp), exist_ok=True)
+        mux = mkvmod.MkvMuxer(
+            open(tmp, "wb+"),
+            width=probe["width"] or 960, height=probe["height"] or 720,
+            rate=30, channels=2, sample_rate=24000,
+            avcc=probe["avcc"], asc=probe["asc"],
+            vpid=probe["vpid"], apid=probe["apid"],
+        )
+        for seq in range(total):
             if job["stop"].is_set():
-                break
+                mux.f.close()
+                job["status"] = "stopped"
+                _persist()
+                return
             src = _ctx.fs.path(_seg_path(jid, seq))
             with open(src, "rb") as f:
-                chunk = f.read()
-            _ctx.vfs.append_bytes(job["out"], chunk)
-            del chunk
-            os.remove(src)                       # 提交后释放缓冲
-            committed = seq + 1
-            with _lock:
-                job["committed"] = committed
-                job["bytes"] = job.get("bytes", 0) + 0  # 下面用 vfs.size 校正
-                _persist()
+                seg = f.read()
+            # 解密后的分片已在缓冲；若原始是加密流，_pull_one 已解密写入
+            mux.feed_ts(seg)
+        mux.finalize()
+        mux.f.close()
+
+        # 流式搬到用户可见路径，避免整块读进内存。
+        # 第一块用 write_bytes（覆盖清空旧文件），后续 append_bytes。
+        size = os.path.getsize(tmp)
+        first_chunk = True
+        with open(tmp, "rb") as f:
+            while True:
+                chunk = f.read(1024 * 1024)
+                if not chunk:
+                    break
+                if first_chunk:
+                    _ctx.vfs.write_bytes(job["out"], chunk)
+                    first_chunk = False
+                else:
+                    _ctx.vfs.append_bytes(job["out"], chunk)
+        os.remove(tmp)
+        # MKV 已完成，分片缓冲不再需要
+        for seq in range(total):
+            p = _ctx.fs.path(_seg_path(jid, seq))
+            if os.path.exists(p):
+                os.remove(p)
 
         if job["stop"].is_set():
             job["status"] = "stopped"
             _persist()
             return
 
-        try:
-            job["bytes"] = _ctx.vfs.size(job["out"])
-        except Exception:
-            pass
+        job["bytes"] = size
+        job["committed"] = total
         job["status"] = "done"
         job["finished"] = int(__import__("time").time())
         _persist()

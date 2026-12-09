@@ -59,6 +59,12 @@ def _fetch_bytes(url):
     return r.content
 
 
+def _check_m3u8(text):
+    """Reject HTML/JSON/other pages that happen to contain a bare .ts URL."""
+    if "#EXTM3U" not in text:
+        raise ValueError("这不是 m3u8 文件（缺少 #EXTM3U 头），请检查地址")
+
+
 def _is_master(text):
     return "#EXT-X-STREAM-INF" in text
 
@@ -298,6 +304,7 @@ def setup(ctx):
             return {"ok": False, "error": "请填 m3u8 地址"}
         try:
             text = _fetch_text(url)
+            _check_m3u8(text)
         except Exception as e:
             return {"ok": False, "error": "拉取失败：%s" % e}
         if _is_master(text):
@@ -348,7 +355,9 @@ def setup(ctx):
                                    if f.endswith(".ts")]) if os.path.isdir(segdir) else 0
             else:
                 try:
-                    media = _parse_media(_fetch_text(url), url)
+                    text = _fetch_text(url)
+                    _check_m3u8(text)
+                    media = _parse_media(text, url)
                 except Exception as e:
                     return {"ok": False, "error": "解析失败：%s" % e}
                 if not media["segments"]:
@@ -409,7 +418,7 @@ def setup(ctx):
         _persist()
         return {"ok": True}
 
-    ctx.route.get("/probe", probe)
+    ctx.route.post("/probe", probe)
     ctx.route.post("/start", start)
     ctx.route.get("/status", status)
     ctx.route.post("/stop", stop)

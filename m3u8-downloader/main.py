@@ -201,12 +201,29 @@ def _seg_path(jid, seq):
     return "%s/%s/%06d.ts" % (SEG_ROOT, jid, seq)
 
 
+SEG_RETRIES = 3          # 每片最多尝试次数（含首次）
+RETRY_BACKOFF = (0.5, 1.0, 2.0)
+
+
 def _pull_one(job, seq, url):
     rel = _seg_path(job["id"], seq)
     disk = _ctx.fs.path(rel)
     if os.path.exists(disk) and os.path.getsize(disk) > 0:
         return True
-    data = _fetch_bytes(url)
+    data = None
+    last = None
+    for attempt in range(SEG_RETRIES):
+        if job["stop"].is_set():
+            return False
+        try:
+            data = _fetch_bytes(url)
+            break
+        except Exception as e:
+            last = e
+            if attempt < SEG_RETRIES - 1:
+                __import__("time").sleep(RETRY_BACKOFF[min(attempt, len(RETRY_BACKOFF) - 1)])
+    if data is None:
+        raise last
     if job.get("key_b"):
         data = _decrypt(data, job["key_b"], job.get("iv", ""), seq)
     os.makedirs(os.path.dirname(disk), exist_ok=True)
@@ -229,22 +246,36 @@ def _run(job):
             _ctx.vfs.write_bytes(job["out"], b"")
 
         # 阶段一：并发把分片拉到私有缓冲。已有文件的分片跳过（断点续传）。
+        # 单片重试后仍失败不炸整个任务——记进 failed，其余照常下完，
+        # 结束后若有失败片则标记 error，保留已下载缓冲供"继续下载"补片。
         job["status"] = "downloading"
         _persist()
+        failed = []
         with ThreadPoolExecutor(max_workers=job["threads"]) as ex:
-            futs = [ex.submit(_pull_one, job, seq, url)
-                    for seq, url in job["segments"].items()]
+            futs = {ex.submit(_pull_one, job, seq, url): (seq, url)
+                    for seq, url in job["segments"].items()}
             for fut in as_completed(futs):
                 if job["stop"].is_set():
                     break
-                fut.result()
-                with _lock:
-                    job["done"] += 1
-                    _persist()
+                seq, _ = futs[fut]
+                try:
+                    fut.result()
+                    with _lock:
+                        job["done"] += 1
+                        _persist()
+                except Exception as e:
+                    failed.append((seq, str(e)[:120]))
 
         if job["stop"].is_set():
             job["status"] = "stopped"
             _persist()
+            return
+
+        if failed:
+            job["status"] = "error"
+            job["error"] = "%d 片下载失败：%s" % (len(failed), failed[0][1])
+            _persist()
+            _log("job %s: %d segments failed, first=%s" % (jid, len(failed), failed[0]))
             return
 
         # 阶段二：按序号逐片追加到目标。每片读进内存→append→删缓冲，
@@ -342,9 +373,9 @@ def setup(ctx):
             if old and old["status"] in ("downloading", "appending", "merging", "queued"):
                 return {"ok": False, "error": "这个任务正在下载中"}
 
-            # 续传：目标文件已有 committed 片，缓冲目录里还有 done-committed 片。
-            # 沿用旧任务的分片表/key/committed，只按实际缓冲文件数校准 done。
-            if old and old.get("committed", 0) > 0 and old["status"] in ("stopped", "error"):
+            # 续传：复用旧任务的分片表/key/committed，避免站点动态列表变化时
+            # 重新解析出不同的分片。缓冲目录里已下好的片会被 _pull_one 跳过。
+            if old and old["status"] in ("stopped", "error"):
                 job = old
                 job["status"] = "queued"
                 job["error"] = ""

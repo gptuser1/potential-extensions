@@ -183,8 +183,8 @@ $("startBtn").onclick = async () => {
   } catch(e){ flash("请求失败：" + e, "err"); }
 };
 
-const LABEL = {queued:"排队", downloading:"下载中", merging:"合并中", done:"完成", stopped:"已停止", error:"失败"};
-function tagCls(s){ return s === "done" ? "done" : (s === "error" ? "err" : (s === "downloading" || s === "merging" || s === "queued" ? "run" : "")); }
+const LABEL = {queued:"排队", downloading:"下载中", appending:"写入中", merging:"合并中", done:"完成", stopped:"已停止", error:"失败"};
+function tagCls(s){ return s === "done" ? "done" : (s === "error" ? "err" : (s === "downloading" || s === "appending" || s === "merging" || s === "queued" ? "run" : "")); }
 
 function renderJobs(list){
   const box = $("jobs");
@@ -206,11 +206,21 @@ function renderJobs(list){
     d.querySelector(".name").textContent = j.out.split("/").pop() || j.id;
     d.querySelector(".meta").textContent = meta;
     const acts = d.querySelector(".actions");
-    if (j.status === "downloading" || j.status === "merging" || j.status === "queued"){
+    if (j.status === "downloading" || j.status === "appending" || j.status === "merging" || j.status === "queued"){
       const b = document.createElement("button");
       b.className = "btn small danger"; b.textContent = "停止";
       b.onclick = async () => { await api("/stop", {id:j.id}); refreshJobs(); };
       acts.appendChild(b);
+    }
+    if (j.status === "error" || j.status === "stopped"){
+      const r = document.createElement("button");
+      r.className = "btn small primary"; r.textContent = "继续下载";
+      r.onclick = async () => {
+        flash("续传中…", "warn");
+        await api("/start", {url:j.url, out:j.out, threads:j.threads});
+        refreshJobs();
+      };
+      acts.appendChild(r);
     }
     const c = document.createElement("button");
     c.className = "btn small"; c.textContent = "清除记录";

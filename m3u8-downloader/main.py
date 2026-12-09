@@ -320,6 +320,11 @@ def setup(ctx):
         if not out.startswith("/"):
             return {"ok": False, "error": "请填以 / 开头的输出路径（无默认值）"}
         try:
+            if _ctx.vfs.is_dir(out):
+                return {"ok": False, "error": "这是目录，请填具体文件名，例如 %s/视频名.ts" % out.rstrip("/")}
+        except Exception:
+            pass
+        try:
             n = max(1, min(16, int(threads)))
         except (ValueError, TypeError):
             n = 4

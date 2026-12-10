@@ -6,7 +6,8 @@
 所以时长正确、可拖动，且不重新编码（remux，秒级完成）。
 
 MKV 结构要求先写头、后写 Cues 并回填 Duration，所以先写私有临时文件（可 seek），
-完成后再分块流式搬到 ctx.vfs 目标。内存里只缓冲约 1 秒的帧。
+完成后用一个 vfs 流式句柄分块搬到 ctx.vfs 目标（一次打开文件、逐块 write）。
+内存里只缓冲约 1 秒的帧。
 
 断点续传：分片缓存在私有目录，中断后重做 mux 而不重下分片。
 加密流：AES-128 / CBC / PKCS7，key 可自动取，也可在页面里手动填（hex 或 base64）。
@@ -377,23 +378,22 @@ def _run(job):
         size = os.path.getsize(tmp)
         chunks = (size + CHUNK - 1) // CHUNK
         _stage(job, "copy", 0, chunks, "MB")
-        first_chunk = True
         written = 0
         try:
-            with open(tmp, "rb") as f:
-                while True:
-                    if job["stop"].is_set():
-                        raise _Stopped()
-                    chunk = f.read(CHUNK)
-                    if not chunk:
-                        break
-                    if first_chunk:
-                        _ctx.vfs.write_bytes(job["out"], chunk)
-                        first_chunk = False
-                    else:
-                        _ctx.vfs.append_bytes(job["out"], chunk)
-                    written += 1
-                    _stage(job, "copy", written, chunks, "MB")
+            # 一次 open_stream 持有 SAF 文档流，循环 write 分块搬运；相比原来
+            # 每块一次 write_bytes/append_bytes（各开一次 OutputStream），
+            # 现在只有一次 JNI 往返的开关销。stop 检查保留，半成品目标删除。
+            with _ctx.vfs.open_stream(job["out"], "wb") as dst:
+                with open(tmp, "rb") as f:
+                    while True:
+                        if job["stop"].is_set():
+                            raise _Stopped()
+                        chunk = f.read(CHUNK)
+                        if not chunk:
+                            break
+                        dst.write(chunk)
+                        written += 1
+                        _stage(job, "copy", written, chunks, "MB")
         except _Stopped:
             # 删半成品目标文件；分片缓冲保留，tmp 也保留（下次覆盖）
             try:

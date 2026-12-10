@@ -110,6 +110,8 @@
       <option value="true">开启（逐字显示思考与回复）</option>
       <option value="false">关闭（等完整回复）</option>
     </select>
+    <label>脚本目录（vfs 虚拟路径）</label>
+    <input id="cfg_script_dir" placeholder="/home/scripts" spellcheck="false">
     <div id="tip"></div>
     <div class="row">
       <button id="cancel">取消</button>
@@ -414,6 +416,7 @@ async function openSettings(){
   setVal('cfg_enable_thinking', String(cfg.enable_thinking || 'false'));
   setVal('cfg_strict_tools', String(cfg.strict_tools || 'true'));
   setVal('cfg_stream', String(cfg.stream === undefined ? 'true' : cfg.stream));
+  setVal('cfg_script_dir', cfg.script_dir || '/home/scripts');
   document.getElementById('cfg_api_key').value = '';
   tip.style.display = cfg.has_api_key ? 'none' : 'block';
   tip.textContent = cfg.has_api_key ? '' : '⚠ 尚未配置 API Key，请先填写并保存，否则请求会失败。';
@@ -432,6 +435,7 @@ document.getElementById('save').onclick = async ()=>{
     enable_thinking: document.getElementById('cfg_enable_thinking').value,
     strict_tools: document.getElementById('cfg_strict_tools').value,
     stream: document.getElementById('cfg_stream').value,
+    script_dir: document.getElementById('cfg_script_dir').value.trim(),
   };
   const key = document.getElementById('cfg_api_key').value.trim();
   if (key) body.api_key = key;   // 留空不覆盖已存 key

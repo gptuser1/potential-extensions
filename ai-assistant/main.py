@@ -2,14 +2,16 @@
 
 职责边界（重要）：
 - AI 侧只暴露两个工具：read_doc（按需读内置文档）、write_file（把生成的脚本
-  落盘到 vfs 共享卷 /home/scripts/）。**没有 run_script 工具**——执行权不在 AI。
+  落盘到 vfs 共享卷的脚本目录，默认 /home/scripts/，可在设置面板改）。
+  **没有 run_script 工具**——执行权不在 AI。
 - 脚本生成后展示在扩展页，由用户自己决定是否执行；点「执行」才走 run 路由，
   由后端调 repl.run service 跑 vfs 里的脚本。执行不经过 LLM。
 
 依赖内核能力：ctx.net(http)/ctx.storage(vfs)/ctx.service(use repl.run)/ctx.route/ctx.kv。
-配置（base_url/api_key/model/mode/stream/...）不存在伪造的 manifest settings 里，
-而是由用户在扩展网页的设置面板填写，经 config 路由落进 ctx.kv（本扩展私有），
-_conf 统一从 ctx.kv 读。扩展路由统一不带 /api 前缀——内核分发时已剥离。
+配置（base_url/api_key/model/mode/stream/script_dir/...）不存在伪造的 manifest
+settings 里，而是由用户在扩展网页的设置面板填写，经 config 路由落进 ctx.kv
+（本扩展私有），_conf 统一从 ctx.kv 读。扩展路由统一不带 /api 前缀——内核
+分发时已剥离。
 
 流式输出（stream=true，默认开）：LLM 逐 chunk 返回，思考增量在
 delta.reasoning_content、正文在 delta.content、工具调用按 index 分片。
@@ -27,7 +29,7 @@ import threading
 import requests
 
 DOC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "doc")
-SCRIPT_DIR = "/home/scripts"          # vfs 共享卷约定目录，repl 与助手同一棵树
+DEFAULT_SCRIPT_DIR = "/home/scripts"   # 默认脚本目录；用户可在设置面板改（repl 需同树）
 MAX_TURNS = 6                          # agent loop 最大轮数，防 read_doc 死循环
 CONFIG_KEY = "config"                  # ctx.kv 里存配置的键
 SESSIONS_KEY = "sessions"              # ctx.kv 里存多会话的键：{sid: session}
@@ -44,6 +46,7 @@ DEFAULTS = {
     "enable_thinking": "false",
     "strict_tools": "true",
     "stream": "true",
+    "script_dir": DEFAULT_SCRIPT_DIR,
 }
 
 
@@ -62,6 +65,22 @@ def _load_raw(ctx):
         return cfg if isinstance(cfg, dict) else {}
     except Exception:
         return {}
+
+
+def _script_dir(ctx):
+    """脚本目录：vfs 虚拟绝对路径，默认 /home/scripts。校验后使用，非法回退默认。"""
+    raw = _load_raw(ctx)
+    return _norm_script_dir(raw.get("script_dir")) or DEFAULT_SCRIPT_DIR
+
+
+def _norm_script_dir(value):
+    """只接受 / 开头的绝对路径、无 .. 段、无控制字符、非根；否则返回空串。"""
+    s = str(value or "").strip()
+    if not s.startswith("/") or s == "/":
+        return ""
+    if ".." in s or "\\" in s or any(ord(c) < 32 for c in s):
+        return ""
+    return s.rstrip("/") or ""
 
 
 def _conf(ctx):
@@ -90,6 +109,8 @@ def _conf(ctx):
         "use_schema": mode != "chat",
         # 流式输出：开=逐 chunk 渲染思考/正文；关=等非流式完整响应。
         "stream": str(g("stream") or "true").lower() not in ("0", "false", "no", "off"),
+        # 脚本落盘的 vfs 目录；非法值在 _script_dir 里回退默认
+        "script_dir": _script_dir(ctx),
     }
 
 
@@ -103,6 +124,7 @@ def _public_config(ctx):
         "enable_thinking": str(raw.get("enable_thinking", DEFAULTS["enable_thinking"])),
         "strict_tools": str(raw.get("strict_tools", DEFAULTS["strict_tools"])),
         "stream": str(raw.get("stream", DEFAULTS["stream"])),
+        "script_dir": _script_dir(ctx),
         "has_api_key": bool(raw.get("api_key")),
     }
 
@@ -113,6 +135,9 @@ def _save_config(ctx, data):
     for k in ("base_url", "model", "mode", "enable_thinking", "strict_tools", "stream"):
         if data.get(k) is not None:
             raw[k] = str(data[k])
+    if data.get("script_dir") is not None:
+        norm = _norm_script_dir(data["script_dir"])
+        raw["script_dir"] = norm or DEFAULT_SCRIPT_DIR
     if data.get("api_key"):
         raw["api_key"] = str(data["api_key"])
     ctx.kv.set(CONFIG_KEY, raw)
@@ -186,7 +211,14 @@ RESPONSE_SCHEMA = {
 
 
 # ---------------------------------------------------------------- 工具实现
-def _tool_read_doc(args):
+def _rewrite_doc(text, script_dir):
+    """文档里写死了默认目录示例；按当前配置的脚本目录改写，避免 AI 按老路径落盘。"""
+    if not script_dir or script_dir == DEFAULT_SCRIPT_DIR:
+        return text
+    return text.replace(DEFAULT_SCRIPT_DIR, script_dir)
+
+
+def _tool_read_doc(args, script_dir=DEFAULT_SCRIPT_DIR):
     path = args.get("path", "")
     # 只允许读 doc/ 下的 .md，挡住 .. 与绝对路径
     if not path.endswith(".md") or ".." in path or path.startswith("/"):
@@ -201,7 +233,7 @@ def _tool_read_doc(args):
     offset = int(args.get("offset", 0))
     limit = int(args.get("limit", 400))
     lines = text.splitlines()
-    chunk = "\n".join(lines[offset:offset + limit])
+    chunk = _rewrite_doc("\n".join(lines[offset:offset + limit]), script_dir)
     return {"ok": True, "path": path, "total_lines": len(lines),
             "offset": offset, "content": chunk}
 
@@ -214,7 +246,7 @@ def _tool_write_file(ctx, args):
     if ".." in name or "/" in name:
         return {"ok": False, "error": "name must be a bare filename, no path separators"}
     safe = re.sub(r"[^A-Za-z0-9_.-]", "_", name)
-    vpath = "%s/%s" % (SCRIPT_DIR, safe)
+    vpath = "%s/%s" % (_script_dir(ctx), safe)
     try:
         ctx.vfs.write_text(vpath, content)
     except Exception as e:
@@ -222,7 +254,7 @@ def _tool_write_file(ctx, args):
     return {"ok": True, "path": vpath, "bytes": len(content.encode("utf-8"))}
 
 
-def _build_tools(strict):
+def _build_tools(strict, script_dir=DEFAULT_SCRIPT_DIR):
     """构造 tools 定义。strict=True 时按结构化输出子集改写 schema：
     每个 object 需 additionalProperties=false，且所有字段都进 required
     （可选字段用 ``["type", "null"]`` 表达），并在 function 上带 strict 标志。"""
@@ -278,7 +310,7 @@ def _build_tools(strict):
             "type": "function",
             "function": {
                 "name": "write_file",
-                "description": "把生成的 Python 脚本落盘到 vfs 共享卷 /home/scripts/。写完告诉用户去扩展页点执行即可，不要自己执行。",
+                "description": "把生成的 Python 脚本落盘到 vfs 共享卷 %s/。写完告诉用户去扩展页点执行即可，不要自己执行。" % script_dir,
                 "parameters": write_params,
                 **({"strict": True} if strict else {}),
             },
@@ -286,19 +318,20 @@ def _build_tools(strict):
     ]
 
 
-def _system_prompt(use_schema):
+def _system_prompt(use_schema, script_dir=DEFAULT_SCRIPT_DIR):
     try:
         with open(os.path.join(DOC_DIR, "INDEX.md"), "r", encoding="utf-8") as f:
             index = f.read()
     except Exception:
         index = "(INDEX 缺失)"
+    index = _rewrite_doc(index, script_dir)
     common = (
         "1. 需要环境/用法信息时先调 read_doc 查文档，别凭记忆写。\n"
-        "2. 用 write_file 把脚本写到 /home/scripts/，命名贴合需求。\n"
+        "2. 用 write_file 把脚本写到 %s/，命名贴合需求。\n"
         "3. 你【不能】执行脚本。写完脚本后告诉用户：脚本已生成，"
         "请在扩展页查看并点击「执行」。\n"
-        "4. 脚本要自包含：matplotlib 用 Agg 后端，产物 savefig 到 /home/scripts/。\n"
-    )
+        "4. 脚本要自包含：matplotlib 用 Agg 后端，产物 savefig 到 %s/。\n"
+    ) % (script_dir, script_dir)
     if use_schema:
         # 工作模式：出口是结构化 JSON，不写自由文本、不裹 ```py 代码块。
         head = (
@@ -467,7 +500,7 @@ def _run_agent(ctx, job, user_text, history):
         if not cfg["api_key"]:
             job.update(state="error", error="未配置 API Key，请到设置页填写")
             return
-        messages = [{"role": "system", "content": _system_prompt(cfg["use_schema"])}]
+        messages = [{"role": "system", "content": _system_prompt(cfg["use_schema"], cfg["script_dir"])}]
         messages += history
         messages.append({"role": "user", "content": user_text})
 
@@ -484,7 +517,7 @@ def _run_agent(ctx, job, user_text, history):
 
         for _turn in range(MAX_TURNS):
             body = {"model": cfg["model"], "messages": messages,
-                    "tools": _build_tools(cfg["strict_tools"]),
+                    "tools": _build_tools(cfg["strict_tools"], cfg["script_dir"]),
                     "tool_choice": "auto", "temperature": 0.2,
                     "stream": bool(cfg["stream"]),              # 流式开/关
                     "enable_thinking": cfg["enable_thinking"]}  # 思考开/关
@@ -519,7 +552,7 @@ def _run_agent(ctx, job, user_text, history):
                 except Exception:
                     args = {}
                 if name == "read_doc":
-                    result = _tool_read_doc(args)
+                    result = _tool_read_doc(args, cfg["script_dir"])
                 elif name == "write_file":
                     result = _tool_write_file(ctx, args)
                 else:
@@ -602,17 +635,18 @@ def setup(ctx):
                 "reasoning": job.get("reasoning", "")}
 
     def scripts():
+        directory = _script_dir(ctx)
         try:
-            names = [n for n in ctx.vfs.listdir(SCRIPT_DIR) if n.endswith(".py")]
+            names = [n for n in ctx.vfs.listdir(directory) if n.endswith(".py")]
         except Exception:
             names = []
-        return {"ok": True, "scripts": names, "dir": SCRIPT_DIR}
+        return {"ok": True, "scripts": names, "dir": directory}
 
     # 执行权在用户：前端点「执行」才调，AI 不参与
     def run(name=""):
         if not name or ".." in name or "/" in name:
             return {"ok": False, "error": "bad name"}
-        vpath = "%s/%s" % (SCRIPT_DIR, name)
+        vpath = "%s/%s" % (_script_dir(ctx), name)
         try:
             svc = ctx.use("repl.run")
         except Exception as e:

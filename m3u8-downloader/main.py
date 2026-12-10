@@ -162,13 +162,20 @@ def _public(job):
         "bytes": job.get("bytes", 0), "error": job.get("error", ""),
         "encrypted": bool(job.get("key_b")), "threads": job.get("threads", 4),
         "started": job.get("started", 0), "finished": job.get("finished", 0),
+        "stage": job.get("stage", ""), "stage_done": job.get("stage_done", 0),
+        "stage_total": job.get("stage_total", 0), "stage_unit": job.get("stage_unit", ""),
     }
+
+
+# job 里这些字段是可序列化的状态，写进 kv 供重启恢复；Event / 线程池引用
+# 属于运行时对象，不能序列化，必须排除。
+_VOLATILE = ("stop", "pool", "exit_evt")
 
 
 def _persist():
     data = []
     for j in list(_jobs.values())[-MAX_JOBS:]:
-        item = {k: v for k, v in j.items() if k not in ("stop", "pool", "key_b")}
+        item = {k: v for k, v in j.items() if k not in _VOLATILE}
         item["key_b"] = j["key_b"].hex() if j.get("key_b") else ""
         item["segments"] = list(j["segments"].values())
         data.append(item)
@@ -191,7 +198,28 @@ def _restore():
             item["key_b"] = kb
             item["segments"] = segs
             item["stop"] = threading.Event()
+            item["exit_evt"] = threading.Event()
             item.setdefault("committed", 0)
+            item.setdefault("stage", "")
+            item.setdefault("stage_done", 0)
+            item.setdefault("stage_total", 0)
+            item.setdefault("stage_unit", "")
+            # 老版本持久化的任务没有内存计数：启动时扫一次盘重建（只此一次，
+            # 不在 cache 路由里，不会撞 5s 看门狗）。新任务这边走默认值。
+            if "seg_count" not in item:
+                segdir = _ctx.fs.path("%s/%s" % (SEG_ROOT, item["id"]))
+                cnt = size = 0
+                if os.path.isdir(segdir):
+                    for name in os.listdir(segdir):
+                        if name.endswith(".ts") or name.endswith(".part"):
+                            fp = os.path.join(segdir, name)
+                            cnt += 1
+                            try:
+                                size += os.path.getsize(fp)
+                            except OSError:
+                                pass
+                item["seg_count"] = cnt
+                item["seg_bytes"] = size
             if item.get("status") in ("downloading", "appending", "merging", "queued"):
                 item["status"] = "stopped"
             _jobs[item["id"]] = item
@@ -210,15 +238,20 @@ RETRY_BACKOFF = (0.5, 1.0, 2.0)
 
 
 def _pull_one(job, seq, url):
+    """返回 (really_downloaded, size)。
+
+    really_downloaded=False 表示分片已在缓冲里、直接跳过——调用方据此决定是否
+    累加进度，否则续传时会把已存在的片重复计数，出现 done > total。
+    """
     rel = _seg_path(job["id"], seq)
     disk = _ctx.fs.path(rel)
     if os.path.exists(disk) and os.path.getsize(disk) > 0:
-        return True
+        return False, os.path.getsize(disk)
     data = None
     last = None
     for attempt in range(SEG_RETRIES):
         if job["stop"].is_set():
-            return False
+            raise RuntimeError("已停止")
         try:
             data = _fetch_bytes(url)
             break
@@ -235,7 +268,30 @@ def _pull_one(job, seq, url):
     with open(tmp, "wb") as f:
         f.write(data)
     os.replace(tmp, disk)
-    return True
+    return True, len(data)
+
+
+CHUNK = 1024 * 1024
+
+
+class _Stopped(Exception):
+    """线程内部用来跳出 remux / copy 循环；不是错误。"""
+
+
+def _stage(job, name, done, total, unit):
+    """更新写入阶段的进度快照。只改内存——status() 读的就是它。"""
+    with _lock:
+        job["stage"] = name
+        job["stage_done"] = done
+        job["stage_total"] = total
+        job["stage_unit"] = unit
+
+
+def _target_present(job):
+    try:
+        return _ctx.vfs.exists(job["out"])
+    except Exception:
+        return False
 
 
 def _run(job):
@@ -243,10 +299,15 @@ def _run(job):
     try:
         job["started"] = int(__import__("time").time())
 
-        # 阶段一：并发把分片拉到私有缓冲。已有文件的分片跳过（断点续传）。
-        # 单片重试后仍失败不炸整个任务——记进 failed，其余照常下完，
-        # 结束后若有失败片则标记 error，保留已下载缓冲供"继续下载"补片。
+        # 阶段一：并发把分片拉到私有缓冲；已有文件的分片跳过（断点续传）。
+        # done / seg_count / seg_bytes 统一从 0 累加：对每片（含跳过的）都 +1，
+        # 这样续传不会出现 done > total。跳过的片 _pull_one 仍返回其大小。
         job["status"] = "downloading"
+        _stage(job, "downloading", 0, len(job["segments"]), "片")
+        with _lock:
+            job["done"] = 0
+            job["seg_count"] = 0
+            job["seg_bytes"] = 0
         _persist()
         failed = []
         with ThreadPoolExecutor(max_workers=job["threads"]) as ex:
@@ -257,10 +318,13 @@ def _run(job):
                     break
                 seq, _ = futs[fut]
                 try:
-                    fut.result()
+                    _downloaded, size = fut.result()
                     with _lock:
                         job["done"] += 1
-                        _persist()
+                        job["seg_count"] += 1
+                        job["seg_bytes"] += size
+                        _stage(job, "downloading", job["done"],
+                               len(job["segments"]), "片")
                 except Exception as e:
                     failed.append((seq, str(e)[:120]))
 
@@ -276,13 +340,12 @@ def _run(job):
             _log("job %s: %d segments failed, first=%s" % (jid, len(failed), failed[0]))
             return
 
-        # 阶段二：把所有分片 remux 成 MKV。MKV 需要回填 Duration / 写 Cues，
-        # 所以先写私有临时文件（可 seek），完成后再分块搬到 vfs 目标。
+        # 阶段二-a：remux 到私有临时文件（可 seek，供回填 Duration / Cues）
         job["status"] = "appending"
-        _persist()
         total = len(job["segments"])
+        _stage(job, "remux", 0, total, "片")
+        _persist()
 
-        # 从第一片探测编码参数（vpid/apid/宽高/SPS/AAC cfg）
         first = _ctx.fs.path(_seg_path(jid, 0))
         with open(first, "rb") as f:
             probe = mkvmod.probe_ts(f.read())
@@ -295,60 +358,99 @@ def _run(job):
             avcc=probe["avcc"], asc=probe["asc"],
             vpid=probe["vpid"], apid=probe["apid"],
         )
-        for seq in range(total):
-            if job["stop"].is_set():
-                mux.f.close()
-                job["status"] = "stopped"
-                _persist()
-                return
-            src = _ctx.fs.path(_seg_path(jid, seq))
-            with open(src, "rb") as f:
-                seg = f.read()
-            # 解密后的分片已在缓冲；若原始是加密流，_pull_one 已解密写入
-            mux.feed_ts(seg)
-        mux.finalize()
-        mux.f.close()
+        try:
+            for seq in range(total):
+                if job["stop"].is_set():
+                    raise _Stopped()
+                src = _ctx.fs.path(_seg_path(jid, seq))
+                with open(src, "rb") as f:
+                    seg = f.read()
+                mux.feed_ts(seg)
+                _stage(job, "remux", seq + 1, total, "片")
+            mux.finalize()
+        finally:
+            mux.f.close()
 
-        # 流式搬到用户可见路径，避免整块读进内存。
-        # 第一块用 write_bytes（覆盖清空旧文件），后续 append_bytes。
+        # 阶段二-b：流式搬到 vfs 目标。每块前检查 stop——中途停止要删掉
+        # 已写的半成品目标文件，但保留分片缓冲供续传（remux 结果可重做）。
+        # 第一块 write_bytes 覆盖清空旧文件，后续 append_bytes。
         size = os.path.getsize(tmp)
+        chunks = (size + CHUNK - 1) // CHUNK
+        _stage(job, "copy", 0, chunks, "MB")
         first_chunk = True
-        with open(tmp, "rb") as f:
-            while True:
-                chunk = f.read(1024 * 1024)
-                if not chunk:
-                    break
-                if first_chunk:
-                    _ctx.vfs.write_bytes(job["out"], chunk)
-                    first_chunk = False
-                else:
-                    _ctx.vfs.append_bytes(job["out"], chunk)
+        written = 0
+        try:
+            with open(tmp, "rb") as f:
+                while True:
+                    if job["stop"].is_set():
+                        raise _Stopped()
+                    chunk = f.read(CHUNK)
+                    if not chunk:
+                        break
+                    if first_chunk:
+                        _ctx.vfs.write_bytes(job["out"], chunk)
+                        first_chunk = False
+                    else:
+                        _ctx.vfs.append_bytes(job["out"], chunk)
+                    written += 1
+                    _stage(job, "copy", written, chunks, "MB")
+        except _Stopped:
+            # 删半成品目标文件；分片缓冲保留，tmp 也保留（下次覆盖）
+            try:
+                if _target_present(job):
+                    _ctx.vfs.remove(job["out"])
+            except Exception:
+                pass
+            job["status"] = "stopped"
+            _stage(job, "", 0, 0, "")
+            _persist()
+            return
         os.remove(tmp)
-        # MKV 已完成，分片缓冲不再需要
+
+        # 阶段二-c：清理已 remux 的分片缓冲
+        _stage(job, "cleanup", 0, total, "片")
         for seq in range(total):
             p = _ctx.fs.path(_seg_path(jid, seq))
             if os.path.exists(p):
                 os.remove(p)
-
-        if job["stop"].is_set():
-            job["status"] = "stopped"
-            _persist()
-            return
+            _stage(job, "cleanup", seq + 1, total, "片")
+        with _lock:
+            job["seg_count"] = 0
+            job["seg_bytes"] = 0
 
         job["bytes"] = size
         job["committed"] = total
         job["status"] = "done"
         job["finished"] = int(__import__("time").time())
+        _stage(job, "", 0, 0, "")
         _persist()
         try:
             _ctx.notify("m3u8 下载完成", os.path.basename(job["out"]))
         except Exception as e:
             _log("notify: %s" % e)
+    except _Stopped:
+        # remux 阶段被停止：分片缓冲保留（下次续传重做 remux），删 tmp 半成品
+        try:
+            t = _ctx.fs.path("%s/%s/remux.mkv" % (SEG_ROOT, jid))
+            if os.path.exists(t):
+                os.remove(t)
+        except Exception:
+            pass
+        job["status"] = "stopped"
+        _stage(job, "", 0, 0, "")
+        _persist()
     except Exception as e:
         job["status"] = "error"
         job["error"] = str(e)[:300]
+        _stage(job, "", 0, 0, "")
         _persist()
         _log("job %s: %s" % (jid, job["error"]))
+    finally:
+        # 唤醒等待线程退出的 clear/clear_cache
+        try:
+            job["exit_evt"].set()
+        except Exception:
+            pass
 
 
 # ---------------------------------------------------------------- 对外接口
@@ -405,15 +507,16 @@ def setup(ctx):
 
             # 续传：复用旧任务的分片表/key/committed，避免站点动态列表变化时
             # 重新解析出不同的分片。缓冲目录里已下好的片会被 _pull_one 跳过。
+            # done 不再扫盘预置——阶段一对每片（含跳过的）统一累加，避免翻倍。
             if old and old["status"] in ("stopped", "error"):
                 job = old
                 job["status"] = "queued"
                 job["error"] = ""
                 job["threads"] = n
                 job["stop"] = threading.Event()
-                segdir = _ctx.fs.path("%s/%s" % (SEG_ROOT, jid))
-                job["done"] = len([f for f in os.listdir(segdir)
-                                   if f.endswith(".ts")]) if os.path.isdir(segdir) else 0
+                job["exit_evt"] = threading.Event()
+                job["done"] = 0
+                _stage(job, "", 0, 0, "")
             else:
                 try:
                     text = _fetch_text(url)
@@ -444,7 +547,10 @@ def setup(ctx):
                     "bytes": 0, "error": "", "threads": n,
                     "segments": media["segments"], "sequence": media["sequence"],
                     "key_b": key_b, "iv": iv,
-                    "stop": threading.Event(), "started": 0, "finished": 0,
+                    "stop": threading.Event(), "exit_evt": threading.Event(),
+                    "started": 0, "finished": 0,
+                    "seg_count": 0, "seg_bytes": 0,
+                    "stage": "", "stage_done": 0, "stage_total": 0, "stage_unit": "",
                 }
             _jobs[jid] = job
             _jobs.move_to_end(jid)
@@ -468,49 +574,74 @@ def setup(ctx):
                 job["status"] = "stopped"
             return {"ok": True}
 
+    def _wait_exit(job, seconds=1.5):
+        """等后台线程跑完退出，避免删目录时它还在读写。带超时兜底——
+        clear 本身也走 5s 看门狗，不能无限等；超时后照常删，
+        线程最终会因 stop 退出，最坏留一个空目录。"""
+        evt = job.get("exit_evt") if job else None
+        if evt is not None:
+            try:
+                evt.wait(timeout=seconds)
+            except Exception:
+                pass
+
     def clear(id=""):
         with _lock:
             job = _jobs.get(id)
             if not job:
                 return {"ok": False, "error": "没有这个任务"}
+            was_done = job["status"] == "done"
             job["stop"].set()
             _jobs.pop(id, None)
+        # 先停再等，后台线程退出后才动缓冲目录和目标文件
+        _wait_exit(job)
         shutil.rmtree(_ctx.fs.path("%s/%s" % (SEG_ROOT, id)), ignore_errors=True)
+        # 完成的任务保留目标视频；未完成的删掉半成品（记录都没了，半成品无意义）
+        if not was_done:
+            try:
+                if _target_present(job):
+                    _ctx.vfs.remove(job["out"])
+            except Exception:
+                pass
         _persist()
         return {"ok": True}
 
     def cache():
-        """列出私有目录里各任务的缓冲分片：数量、大小、时间，供排查续传。"""
-        out = []
-        try:
-            roots = _ctx.fs.list(SEG_ROOT) or []
-        except Exception:
-            roots = []
-        for d in roots:
-            if not d.get("dir"):
-                continue
-            jid = d["name"]
-            rel = "%s/%s" % (SEG_ROOT, jid)
-            try:
-                parts = _ctx.fs.list(rel) or []
-            except Exception:
-                parts = []
-            files = [p for p in parts if not p.get("dir") and
-                     (p.get("name", "").endswith(".ts") or p.get("name", "").endswith(".part"))]
-            out.append({
-                "id": jid,
-                "count": len(files),
-                "bytes": sum(int(p.get("size", 0)) for p in files),
-                "mtime": max([int(p.get("mtime", 0)) for p in files] or [d.get("mtime", 0)]),
-                "name": os.path.basename(_jobs[jid]["out"]) if jid in _jobs else "",
-            })
+        """各任务缓冲快照：只读内存里的 seg_count/seg_bytes，不扫盘。
+        扫盘版会在写入中撞上 5s 看门狗，把整个扩展连带写入任务一起停掉。"""
+        with _lock:
+            out = []
+            for j in _jobs.values():
+                cnt = j.get("seg_count", 0)
+                if not cnt:
+                    continue
+                out.append({
+                    "id": j["id"],
+                    "count": cnt,
+                    "bytes": j.get("seg_bytes", 0),
+                    "mtime": j.get("started", 0),
+                    "name": os.path.basename(j["out"]),
+                })
         out.sort(key=lambda x: x["mtime"], reverse=True)
         return {"ok": True, "items": out, "count": len(out)}
 
     def clear_cache(id=""):
         if not id or "/" in id or ".." in id:
             return {"ok": False, "error": "无效的任务 id"}
+        with _lock:
+            job = _jobs.get(id)
+            running = bool(job and job["status"] in
+                           ("downloading", "appending", "merging", "queued"))
+            if running:
+                return {"ok": False, "error": "任务正在运行，请先停止再清缓存"}
+        # 运行中已拒绝；这里只处理已停止/完成的任务，等其线程收尾后删
+        _wait_exit(job)
         shutil.rmtree(_ctx.fs.path("%s/%s" % (SEG_ROOT, id)), ignore_errors=True)
+        with _lock:
+            if job is not None:
+                job["seg_count"] = 0
+                job["seg_bytes"] = 0
+        _persist()
         return {"ok": True}
 
     ctx.route.post("/probe", probe)

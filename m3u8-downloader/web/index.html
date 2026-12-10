@@ -191,17 +191,29 @@ $("startBtn").onclick = async () => {
 };
 
 const LABEL = {queued:"排队", downloading:"下载中", appending:"写入中", merging:"合并中", done:"完成", stopped:"已停止", error:"失败"};
+const STAGE = {downloading:"下载", remux:"封装", copy:"写入", cleanup:"清理"};
 function tagCls(s){ return s === "done" ? "done" : (s === "error" ? "err" : (s === "downloading" || s === "appending" || s === "merging" || s === "queued" ? "run" : "")); }
+
+// 写入中按子阶段显示进度；下载阶段沿用 done/total。
+function jobProgress(j){
+  if (j.status === "appending" && j.stage && j.stage_total){
+    return {pct: Math.round(j.stage_done / j.stage_total * 100),
+            detail: STAGE[j.stage] + " " + j.stage_done + "/" + j.stage_total + " " + j.stage_unit};
+  }
+  return {pct: j.total ? Math.round(j.done / j.total * 100) : 0,
+          detail: j.done + "/" + j.total + " 片"};
+}
 
 function renderJobs(list){
   const box = $("jobs");
   box.innerHTML = "";
   $("emptyHint").hidden = list.length > 0;
   list.forEach(j => {
-    const pct = j.total ? Math.round(j.done / j.total * 100) : 0;
+    const pr = jobProgress(j);
+    const pct = pr.pct;
     const d = document.createElement("div");
     d.className = "job";
-    const meta = j.out + " · " + j.done + "/" + j.total + " 片" +
+    const meta = j.out + " · " + pr.detail +
       (j.bytes ? " · " + (j.bytes/1048576).toFixed(1) + " MB" : "") +
       (j.encrypted ? " · 加密" : "") + " · " + j.threads + " 线程";
     d.innerHTML =
@@ -253,7 +265,8 @@ function renderCache(items){
     const del = document.createElement("button");
     del.className = "btn small danger"; del.textContent = "清除缓存";
     del.onclick = async () => {
-      await api("/clear_cache", {id:it.id});
+      const r = await api("/clear_cache", {id:it.id});
+      if (r && r.ok === false) flash(r.error || "清除失败", "err");
       refreshCache();
     };
     d.querySelector(".actions").appendChild(del);
@@ -280,7 +293,9 @@ async function refreshJobs(){
 $("refreshBtn").onclick = refreshAll;
 $("cacheRefreshBtn").onclick = refreshCache;
 window.__onShow = refreshAll;
-setInterval(refreshAll, 2000);
+// 任务状态要跟手；缓存面板变化慢且已改内存快照，降频减少无谓请求。
+setInterval(refreshJobs, 2000);
+setInterval(refreshCache, 10000);
 refreshAll();
 </script>
 </body>

@@ -23,7 +23,7 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import urljoin
 
-import mkv as mkvmod
+from . import mkv as mkvmod
 
 _ctx = None
 _lock = threading.RLock()

@@ -1,48 +1,116 @@
 """TMP.link 扩展入口。
 
-文件从 ctx.vfs（用户授权的挂载卷）读，走 open_stream 分块；内核 read()
-已对齐标准语义，但这里仍用显式 read(n) 循环，大文件不整块吃进内存。
+文件从 ctx.vfs（用户授权的挂载卷）读，走 open_stream 分块。
+
+上传由后台线程执行：单次扩展调用有 5 秒看门狗，而网络上传随时可能超时，
+同步 handler 一定会被杀。/upload 只登记任务并立即返回 id，/job 轮询结果。
+
+上传通道按文件大小选（和看门狗无关，那才是同步/异步的分界）：
+  <= 32 MB  -> 单请求 multipart，整块读入内存
+  > 32 MB   -> chunked 流式，从句柄分块读，不整块进内存
+两条路都是后台线程执行。
 """
 
-import client
-import store
+import threading
+import time
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 
-# v1 单请求 multipart 的上限。requests 会把整个 body 拼进内存，
-# 再大就该走 v2 的分片协议，不在本扩展 v1 范围内。
-MAX_UPLOAD = 32 * 1024 * 1024
+from . import client
+from . import store
+
+# 单请求 multipart 的上限。requests 会把整个 body 拼进内存，超过就走 chunked。
+MULTIPART_MAX = 32 * 1024 * 1024
+MAX_JOBS = 20
+
+_lock = threading.RLock()
+_jobs = OrderedDict()
+_pool = None
 
 
 def _client(ctx):
     return client.Client(ctx.http, store.get_config(ctx)["key"])
 
 
-def _read_vfs(ctx, path):
-    """分块读一个 vfs 文件，返回 (bytes, 错误)。"""
+def _public(job):
+    return {
+        "id": job["id"],
+        "status": job["status"],
+        "name": job["name"],
+        "size": job["size"],
+        "model": job["model"],
+        "channel": job["channel"],
+        "ukey": job.get("ukey", ""),
+        "dkey": job.get("dkey", ""),
+        "link": job.get("link", ""),
+        "error": job.get("error", ""),
+        "created": job["created"],
+    }
+
+
+def _size_of(ctx, path):
     try:
-        size = ctx.vfs.size(path)
-    except Exception as e:
-        return None, f"读文件失败：{type(e).__name__}"
-    if size <= 0:
-        return None, "文件为空或不存在"
-    if size > MAX_UPLOAD:
-        return None, f"文件 {size // 1024 // 1024} MB 超过 {MAX_UPLOAD // 1024 // 1024} MB 上限"
-    buf = bytearray()
+        return int(ctx.vfs.size(path))
+    except Exception:
+        return 0
+
+
+def _run(ctx, job):
+    """后台线程：上传 + 可选建链。只改 job 字典，不阻塞任何 handler。"""
+    c = _client(ctx)
+    path = job["path"]
+    name = path.rsplit("/", 1)[-1] or "file.bin"
+    job["status"] = "running"
     try:
-        with ctx.vfs.open_stream(path, "rb") as s:
-            while True:
-                chunk = s.read(1024 * 1024)
-                if not chunk:
-                    break
-                buf.extend(chunk)
-                if len(buf) > MAX_UPLOAD:
-                    return None, "文件在读取中变大，超过上限"
+        if job["channel"] == "multipart":
+            buf = bytearray()
+            with ctx.vfs.open_stream(path, "rb") as s:
+                while True:
+                    chunk = s.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    buf.extend(chunk)
+            up = c.upload(name, bytes(buf), job["model"])
+        else:
+            with ctx.vfs.open_stream(path, "rb") as s:
+                up = c.upload_stream(s, name, job["size"], job["model"])
+        if not up.ok:
+            job["status"] = "error"
+            job["error"] = up.error
+            return
+
+        ukey = up.data
+        job["ukey"] = ukey
+        store.add_record(ctx, name, job["size"], ukey=ukey, model=job["model"])
+
+        if job["link_it"]:
+            lr = c.link_add(ukey, job["valid_time"], job["download_limit"])
+            if not lr.ok:
+                job["status"] = "error"
+                job["error"] = "已上传，但建直链失败：" + lr.error
+                return
+            row = lr.data
+            cfg = store.get_config(ctx)
+            domain = cfg["domain"] or client.domain_from_link(
+                (c.directs().data or [{}])[0].get("link", "")
+            )
+            link = f"{domain}/files/{row['dkey']}/{row['name']}" if domain else ""
+            store.update_record(
+                ctx, store.records(ctx, 1)[0]["id"],
+                dkey=row["dkey"], link=link,
+            )
+            job["dkey"] = row["dkey"]
+            job["link"] = link
+        job["status"] = "done"
     except Exception as e:
-        return None, f"读文件失败：{type(e).__name__}"
-    return bytes(buf), None
+        job["status"] = "error"
+        job["error"] = f"{type(e).__name__}: {e}"
 
 
 def setup(ctx):
+    global _pool
     store.setup(ctx)
+    _pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="tmplink")
 
     # ---- 配置 ----
 
@@ -62,7 +130,7 @@ def setup(ctx):
             return {"ok": False, "error": r.error}
         return {"ok": True, "quota": r.data}
 
-    # ---- 浏览用户授权卷（和 file-manager 同构，供前端选文件）----
+    # ---- 浏览用户授权卷 ----
 
     def browse(path="/"):
         try:
@@ -71,38 +139,49 @@ def setup(ctx):
             return {"ok": False, "error": f"列目录失败：{type(e).__name__}"}
         return {"ok": True, "path": path, "items": rows}
 
-    # ---- 上传与建链 ----
+    # ---- 上传：登记任务后立即返回，后台线程执行 ----
 
     def upload(path, model=None, link_it=True, valid_time=None, download_limit=None):
-        data, err = _read_vfs(ctx, path)
-        if err:
-            return {"ok": False, "error": err}
-        name = path.rsplit("/", 1)[-1] or "file.bin"
+        size = _size_of(ctx, path)
+        if size <= 0:
+            return {"ok": False, "error": "文件为空或不存在"}
         cfg = store.get_config(ctx)
+        if not cfg["key"]:
+            return {"ok": False, "error": "请先到「配置」填 API Key"}
         use_model = int(model) if model is not None else cfg["model"]
-        c = _client(ctx)
+        jid = f"{int(time.time() * 1000)}-{threading.get_ident() % 10000}"
+        job = {
+            "id": jid,
+            "path": path,
+            "name": path.rsplit("/", 1)[-1] or "file.bin",
+            "size": size,
+            "model": use_model,
+            "link_it": bool(link_it),
+            "valid_time": valid_time,
+            "download_limit": download_limit,
+            "channel": "multipart" if size <= MULTIPART_MAX else "chunked",
+            "status": "queued",
+            "ukey": "", "dkey": "", "link": "", "error": "",
+            "created": int(time.time()),
+        }
+        with _lock:
+            _jobs[jid] = job
+            _jobs.move_to_end(jid)
+            while len(_jobs) > MAX_JOBS:
+                _jobs.popitem(last=False)
+        _pool.submit(_run, ctx, job)
+        return {"ok": True, "id": jid, "channel": job["channel"]}
 
-        r = c.upload(name, data, use_model)
-        if not r.ok:
-            return {"ok": False, "error": r.error}
-        ukey = r.data
-        store.add_record(ctx, name, len(data), ukey=ukey, model=use_model)
+    def job(id=""):
+        with _lock:
+            j = _jobs.get(id)
+            return {"ok": True, "job": _public(j)} if j else {"ok": False, "error": "没有这个任务"}
 
-        # 默认顺手建直链：用户点了上传通常就要链接。
-        if link_it:
-            lr = c.link_add(ukey, valid_time=valid_time, download_limit=download_limit)
-            if not lr.ok:
-                return {"ok": True, "ukey": ukey, "link_error": lr.error}
-            row = lr.data
-            domain = cfg["domain"] or client.domain_from_link(
-                (c.directs().data or [{}])[0].get("link", "")
-            )
-            link = f"{domain}/files/{row['dkey']}/{row['name']}" if domain else ""
-            store.update_record(
-                ctx, store.records(ctx, 1)[0]["id"], dkey=row["dkey"], link=link
-            )
-            return {"ok": True, "ukey": ukey, "dkey": row["dkey"], "link": link}
-        return {"ok": True, "ukey": ukey}
+    def jobs():
+        with _lock:
+            return {"ok": True, "jobs": [_public(j) for j in reversed(_jobs.values())]}
+
+    # ---- 直链管理 ----
 
     def directs(page=1):
         r = _client(ctx).directs(page=page)
@@ -136,8 +215,17 @@ def setup(ctx):
     ctx.route.get("/quota", quota)
     ctx.route.post("/browse", browse)
     ctx.route.post("/upload", upload)
+    ctx.route.get("/job", job)
+    ctx.route.get("/jobs", jobs)
     ctx.route.get("/directs", directs)
     ctx.route.post("/add-link", add_link)
     ctx.route.post("/del-link", del_link)
     ctx.route.get("/history", history)
     ctx.route.post("/clear-history", clear_history)
+
+
+def teardown(ctx=None):
+    global _pool
+    if _pool is not None:
+        _pool.shutdown(wait=False)
+        _pool = None

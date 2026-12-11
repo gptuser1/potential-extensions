@@ -154,6 +154,56 @@ class Client:
         ukey = body.get("data")
         return Result(True, str(ukey)) if ukey else _fail("上传未返回 ukey")
 
+    def upload_stream(self, opened, name, size, model=0):
+        """chunked 流式上传大文件。opened 是已打开的 ctx.vfs.open_stream 句柄。
+
+        手写 multipart boundary，用生成器喂 data=，requests 自动走
+        Transfer-Encoding: chunked（实测 upload_cli 接受）。分块从句柄读，
+        不把整个文件拼进内存。size 已知，但 chunked 不需要 Content-Length。
+        """
+        if not self.key:
+            return _fail("未设置 API Key")
+        boundary = "----PotentialTmpLinkBoundary"
+        head = (
+            f"--{boundary}\r\n"
+            'Content-Disposition: form-data; name="key"\r\n\r\n'
+            f"{self.key}\r\n"
+            f"--{boundary}\r\n"
+            'Content-Disposition: form-data; name="model"\r\n\r\n'
+            f"{model}\r\n"
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="file"; filename="{name}"\r\n'
+            "Content-Type: application/octet-stream\r\n\r\n"
+        ).encode("utf-8")
+        tail = f"\r\n--{boundary}--\r\n".encode("ascii")
+
+        def chunks():
+            yield head
+            while True:
+                block = opened.read(1024 * 1024)
+                if not block:
+                    break
+                yield block
+            yield tail
+
+        try:
+            r = self.http.post(
+                UPLOAD_URL,
+                data=chunks(),
+                headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+                timeout=(10, 600),
+            )
+            body = r.json()
+        except Exception as e:
+            return _fail(f"流式上传失败：{type(e).__name__}")
+        if not isinstance(body, dict):
+            return _fail("上传响应解析失败")
+        ok, err = self._status(body)
+        if not ok:
+            return _fail(err)
+        ukey = body.get("data")
+        return Result(True, str(ukey)) if ukey else _fail("上传未返回 ukey")
+
     def link_add(self, ukey, valid_time=None, download_limit=None, _ready_retries=3):
         """给文件加直链，成功返回 {dkey, name}。
 

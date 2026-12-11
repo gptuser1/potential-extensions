@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "Potential 扩展仓库",
-  "updated": "2026-12-10",
+  "updated": "2026-12-11",
   "extensions": [
     {
       "id": "example-remote-demo",
@@ -384,6 +384,26 @@
         "manifest.json",
         "main.py",
         "mkv.py",
+        "web/index.html",
+        "icon.svg"
+      ]
+    },
+    {
+      "id": "tmplink",
+      "name": "钛盘上传",
+      "version": "1.1.0",
+      "description": "上传文件到 TMP.link 并管理直链，大文件走流式上传",
+      "color": "#D84535",
+      "permissions": [
+        "net",
+        "storage"
+      ],
+      "path": "tmplink",
+      "files": [
+        "manifest.json",
+        "main.py",
+        "client.py",
+        "store.py",
         "web/index.html",
         "icon.svg"
       ]

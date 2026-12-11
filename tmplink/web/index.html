@@ -191,8 +191,30 @@ async function browse(path) {
   } catch (e) { flash(e.message, 'err'); }
 }
 
+async function pollJob(id) {
+  for (let i = 0; i < 600; i++) {           // 最多 10 分钟
+    await new Promise(r => setTimeout(r, 1000));
+    try {
+      const d = await api('api/job?id=' + encodeURIComponent(id));
+      const j = d.job;
+      if (j.status === 'queued') { flash('排队中…'); continue; }
+      if (j.status === 'running') {
+        flash('上传中（' + (j.channel === 'chunked' ? '大文件流式' : '普通') + '）…');
+        continue;
+      }
+      if (j.status === 'error') { flash(j.error || '上传失败', 'err'); return; }
+      if (j.status === 'done') {
+        flash('已上传\nukey: ' + j.ukey + (j.link ? '\n直链: ' + j.link : ''), 'ok');
+        loadLinks(); loadHistory();
+        return;
+      }
+    } catch (e) { flash(e.message, 'err'); return; }
+  }
+  flash('上传超时，请到「直链」页查看进度', 'warn');
+}
+
 async function doUpload(path) {
-  flash('上传中…');
+  flash('提交上传任务…');
   const body = {
     path: path,
     model: Number($('model').value),
@@ -202,9 +224,8 @@ async function doUpload(path) {
   if ($('dlimit').value) body.download_limit = Number($('dlimit').value);
   try {
     const d = await api('api/upload', {method:'POST', body: JSON.stringify(body)});
-    if (d.link_error) flash('已上传，但建直链失败：' + d.link_error, 'warn');
-    else flash('已上传\nukey: ' + d.ukey + (d.link ? '\n直链: ' + d.link : ''), 'ok');
-    loadLinks();
+    flash('任务已提交，开始上传…');
+    await pollJob(d.id);
   } catch (e) { flash(e.message, 'err'); }
 }
 

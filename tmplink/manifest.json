@@ -1,9 +1,12 @@
 {
   "id": "tmplink",
   "name": "钛盘上传",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "entry": "main",
-  "permissions": ["net", "storage"],
+  "permissions": [
+    "net",
+    "storage"
+  ],
   "web": "web/index.html",
   "icon": "icon.svg",
   "color": "#D84535",

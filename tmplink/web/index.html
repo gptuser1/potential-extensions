@@ -66,6 +66,7 @@ main{padding:12px 14px 0;display:flex;flex-direction:column;gap:12px}
 </header>
 <nav>
   <button class="tab on" data-t="up">上传</button>
+  <button class="tab" data-t="files">仓库</button>
   <button class="tab" data-t="links">直链</button>
   <button class="tab" data-t="cfg">配置</button>
 </nav>
@@ -94,7 +95,7 @@ main{padding:12px 14px 0;display:flex;flex-direction:column;gap:12px}
         </div>
       </div>
       <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin:4px 0 12px">
-        <input type="checkbox" id="linkit" checked style="width:auto"> 上传后自动建直链
+        <input type="checkbox" id="linkit" style="width:auto"> 上传后另建直链（默认关，分享页链接已够用）
       </label>
       <button class="btn primary" id="do-up" style="width:100%">从授权目录选文件上传</button>
       <p class="muted">从下面浏览用户授权的文件夹，点文件名右侧「上传」。单文件上限 32 MB。</p>
@@ -106,6 +107,17 @@ main{padding:12px 14px 0;display:flex;flex-direction:column;gap:12px}
         <button class="btn small" id="up-one">上一级</button>
         <button class="btn small" id="refresh">刷新</button>
       </div>
+    </div>
+  </section>
+
+  <section id="tab-files" hidden>
+    <div class="panel">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <strong style="font-size:14px">仓库文件</strong>
+        <button class="btn small" id="refresh-files">刷新</button>
+      </div>
+      <div id="files-cloud"></div>
+      <p class="muted">每个文件都能打开官网分享页（不依赖直链域名）。</p>
     </div>
   </section>
 
@@ -204,7 +216,9 @@ async function pollJob(id) {
       }
       if (j.status === 'error') { flash(j.error || '上传失败', 'err'); return; }
       if (j.status === 'done') {
-        flash('已上传\nukey: ' + j.ukey + (j.link ? '\n直链: ' + j.link : ''), 'ok');
+        flash('已上传\nukey: ' + j.ukey +
+              (j.share_url ? '\n分享页: ' + j.share_url : '') +
+              (j.link ? '\n直链: ' + j.link : ''), 'ok');
         loadLinks(); loadHistory();
         return;
       }
@@ -304,10 +318,36 @@ async function loadQuota() {
   } catch (e) { $('quota').textContent = '配额读取失败：' + e.message; }
 }
 
+async function loadWorkspace() {
+  try {
+    const d = await api('api/workspace');
+    const box = $('files-cloud'); box.textContent = '';
+    (d.items || []).forEach(it => {
+      const rec = document.createElement('div'); rec.className = 'rec';
+      const r1 = document.createElement('div'); r1.className = 'r1';
+      const nm = document.createElement('span'); nm.textContent = it.name; r1.appendChild(nm);
+      const sz = document.createElement('span'); sz.className = 'sz'; sz.textContent = human(it.size);
+      r1.appendChild(sz); rec.appendChild(r1);
+      const r2 = document.createElement('div'); r2.className = 'r2';
+      r2.textContent = 'ukey ' + (it.ukey || '—'); rec.appendChild(r2);
+      if (it.share_url) {
+        const a = document.createElement('a');
+        a.className = 'linkline'; a.textContent = '打开分享页 ↗';
+        a.href = it.share_url; a.target = '_blank'; a.rel = 'noopener';
+        a.style.display = 'block'; a.style.textDecoration = 'none';
+        rec.appendChild(a);
+      }
+      box.appendChild(rec);
+    });
+    if (!(d.items || []).length) box.textContent = '（仓库为空）';
+  } catch (e) { flash(e.message, 'err'); }
+}
+
 document.querySelectorAll('.tab').forEach(b => {
   b.onclick = () => {
     document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === b));
-    ['up','links','cfg'].forEach(t => $('tab-' + t).hidden = (t !== b.dataset.t));
+    ['up','files','links','cfg'].forEach(t => $('tab-' + t).hidden = (t !== b.dataset.t));
+    if (b.dataset.t === 'files') loadWorkspace();
     if (b.dataset.t === 'links') { loadLinks(); loadHistory(); }
     if (b.dataset.t === 'cfg') loadCfg();
   };
@@ -326,6 +366,7 @@ $('up-one').onclick = () => {
   const p = curPath.replace(/\/$/, '').split('/').slice(0, -1).join('/') || '/';
   browse(p);
 };
+$('refresh-files').onclick = () => loadWorkspace();
 $('refresh-links').onclick = () => { loadLinks(); loadHistory(); };
 $('clear-hist').onclick = async () => {
   if (!confirm('清空本地上传记录？不影响云端文件。')) return;

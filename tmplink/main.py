@@ -41,6 +41,7 @@ def _public(job):
         "model": job["model"],
         "channel": job["channel"],
         "ukey": job.get("ukey", ""),
+        "share_url": client.share_url(job.get("ukey", "")),
         "dkey": job.get("dkey", ""),
         "link": job.get("link", ""),
         "error": job.get("error", ""),
@@ -141,7 +142,7 @@ def setup(ctx):
 
     # ---- 上传：登记任务后立即返回，后台线程执行 ----
 
-    def upload(path, model=None, link_it=True, valid_time=None, download_limit=None):
+    def upload(path, model=None, link_it=False, valid_time=None, download_limit=None):
         size = _size_of(ctx, path)
         if size <= 0:
             return {"ok": False, "error": "文件为空或不存在"}
@@ -181,6 +182,23 @@ def setup(ctx):
         with _lock:
             return {"ok": True, "jobs": [_public(j) for j in reversed(_jobs.values())]}
 
+    # ---- 仓库文件列表（每个文件都能拼出官网分享页链接）----
+
+    def workspace(page=1):
+        r = _client(ctx).workspace(page=page)
+        if not r.ok:
+            return {"ok": False, "error": r.error}
+        items = []
+        for it in r.data:
+            ukey = it.get("ukey", "")
+            items.append({
+                "name": it.get("name", ""),
+                "size": it.get("size", 0),
+                "ukey": ukey,
+                "share_url": client.share_url(ukey),
+            })
+        return {"ok": True, "items": items}
+
     # ---- 直链管理 ----
 
     def directs(page=1):
@@ -217,6 +235,7 @@ def setup(ctx):
     ctx.route.post("/upload", upload)
     ctx.route.get("/job", job)
     ctx.route.get("/jobs", jobs)
+    ctx.route.get("/workspace", workspace)
     ctx.route.get("/directs", directs)
     ctx.route.post("/add-link", add_link)
     ctx.route.post("/del-link", del_link)

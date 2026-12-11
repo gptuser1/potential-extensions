@@ -251,3 +251,13 @@ def domain_from_link(link):
     marker = "/files/"
     i = link.find(marker)
     return link[:i] if i > 0 else ""
+
+
+# 官网分享页：上传返回的 ukey 就是这个 id。实测 https://tmp.link/f/<ukey>
+# 会跳到 www.ttttt.link/file/<ukey>，是 TMP.link 的非直链分享链接，
+# 不依赖自己的域名，也不需要 API Key。
+SHARE_PAGE = "https://tmp.link/f/{ukey}"
+
+
+def share_url(ukey):
+    return SHARE_PAGE.format(ukey=ukey) if ukey else ""

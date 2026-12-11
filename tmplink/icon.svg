@@ -1,5 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="15" fill="#D84535"/>
-  <path d="M32 14v24m0 0-9-9m9 9 9-9" fill="none" stroke="#FFF5F3" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M18 42v4a4 4 0 0 0 4 4h20a4 4 0 0 0 4-4v-4" fill="none" stroke="#FFF5F3" stroke-width="5" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
+  <defs>
+    <linearGradient id="cool" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#EAF4FF"/>
+      <stop offset="1" stop-color="#4C9BE8"/>
+    </linearGradient>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#132A41"/>
+      <stop offset="1" stop-color="#071521"/>
+    </linearGradient>
+  </defs>
+  <rect width="96" height="96" rx="22" fill="#0B0D10"/>
+  <rect x="10" y="10" width="76" height="76" rx="17" fill="url(#tile)"/>
+  <text x="48" y="59" text-anchor="middle"
+        font-family="ui-rounded, system-ui, -apple-system, sans-serif"
+        font-size="34" font-weight="800" letter-spacing="1"
+        fill="url(#cool)">TMP</text>
 </svg>

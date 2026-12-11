@@ -391,9 +391,9 @@
     {
       "id": "tmplink",
       "name": "钛盘上传",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "description": "上传文件到 TMP.link 并管理直链，大文件走流式上传",
-      "color": "#D84535",
+      "color": "#4C9BE8",
       "permissions": [
         "net",
         "storage"

@@ -1,7 +1,7 @@
 {
   "id": "tmplink",
   "name": "钛盘上传",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "entry": "main",
   "permissions": [
     "net",
@@ -9,6 +9,9 @@
   ],
   "web": "web/index.html",
   "icon": "icon.svg",
-  "color": "#D84535",
-  "description": "上传文件到 TMP.link 并管理直链"
+  "color": "#4C9BE8",
+  "description": "上传文件到 TMP.link 并管理直链",
+  "desktop": {
+    "group": "工具"
+  }
 }

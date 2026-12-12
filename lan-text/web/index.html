@@ -20,7 +20,7 @@
       font: 14px/1.5 ui-monospace, monospace; border: 1px solid #8884;
       border-radius: 10px; background: #8881; color: inherit;
     }
-    .row { display: flex; align-items: center; gap: 10px; }
+    .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
     button {
       padding: 8px 18px; border: 0; border-radius: 9px; cursor: pointer;
       background: #4C8DFF; color: #fff; font-size: 14px;
@@ -38,6 +38,7 @@
       <button id="send">发送</button>
       <button id="copy" class="ghost">复制</button>
       <button id="clear" class="ghost">清空</button>
+      <button id="reload" class="ghost" title="重新加载页面，修复输入法卡死">刷新</button>
       <span class="status" id="status">连接中…</span>
     </div>
   </div>
@@ -110,6 +111,13 @@
       box.value = '';
       editing = true;   // 标记为本地改动，别被 refresh 拉回旧内容
       box.focus();
+    };
+
+    document.querySelector('#reload').onclick = () => {
+      // 输入法批量删除后偶尔会断掉输入连接，重载页面比退出扩展再进快。
+      // 只在有未发送内容时确认，避免刷新把刚输入的文字弄丢。
+      if (editing && box.value && !confirm('刷新会丢失未发送的文本，继续？')) return;
+      location.reload();
     };
 
     refresh();

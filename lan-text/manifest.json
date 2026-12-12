@@ -1,7 +1,7 @@
 {
   "id": "lan-text",
   "name": "局域网文本共享",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "entry": "main",
   "permissions": [
     "port"

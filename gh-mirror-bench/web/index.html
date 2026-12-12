@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<base href="/ext/gh-mirror-bench/">
+<title>GitHub 镜像测速</title>
+<style>
+:root{
+  --bg:#0B0D10; --panel:#151A20; --line:#252C35; --text:#E8ECF2;
+  --dim:#7F8B99; --accent:#E36209; --ok:#3DDC84; --err:#FF5C5C; --warn:#FFB020;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+html,body{margin:0;background:var(--bg);color:var(--text)}
+body{font:15px/1.5 -apple-system,"Noto Sans SC","PingFang SC",system-ui,sans-serif;
+  padding:0 0 calc(30px + env(safe-area-inset-bottom));overscroll-behavior-y:contain}
+header{padding:18px 14px 4px}
+h1{margin:0;font-size:21px}
+.sub{margin:3px 0 0;color:var(--dim);font-size:12px;overflow-wrap:anywhere}
+main{padding:12px 14px 0;display:flex;flex-direction:column;gap:12px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+.seg{display:flex;gap:6px;background:#0E1216;border:1px solid var(--line);
+  border-radius:11px;padding:4px;margin-bottom:12px}
+.seg button{flex:1;font:inherit;font-size:13px;font-weight:600;padding:8px 6px;
+  border:0;border-radius:8px;background:none;color:var(--dim);cursor:pointer}
+.seg button.on{background:#1B2129;color:var(--text);box-shadow:0 1px 0 rgba(255,255,255,.04)}
+.field{display:flex;flex-direction:column;gap:5px}
+.flabel{font-size:11.5px;color:var(--dim)}
+.field input{font:13px/1.4 ui-monospace,Menlo,monospace;background:#0E1216;color:var(--text);
+  border:1px solid var(--line);border-radius:10px;padding:11px 12px;outline:none;width:100%}
+.field input:focus{border-color:var(--accent)}
+.btn{font:inherit;min-height:44px;width:100%;margin-top:12px;padding:0 14px;border-radius:11px;
+  cursor:pointer;border:1px solid var(--line);background:#1B2129;color:var(--text);font-weight:700}
+.btn.primary{background:rgba(227,98,9,.16);border-color:rgba(227,98,9,.5);color:#FFB77A}
+.btn:disabled{opacity:.45;cursor:default}
+#flash{padding:10px 13px;border-radius:11px;font-size:13px;border:1px solid var(--line);
+  background:var(--panel);white-space:pre-wrap}
+#flash.ok{color:var(--ok);border-color:rgba(61,220,132,.4)}
+#flash.err{color:var(--err);border-color:rgba(255,92,92,.4)}
+#flash.warn{color:var(--warn);border-color:rgba(255,176,32,.4)}
+#flash:empty{display:none}
+.meta{display:flex;gap:14px;flex-wrap:wrap;color:var(--dim);font-size:11.5px;
+  font-family:ui-monospace,Menlo,monospace}
+.meta b{color:var(--text);font-weight:600}
+.row{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);
+  border-radius:12px;padding:11px 12px;margin-bottom:8px;background:#10151A}
+.row.best{border-color:rgba(61,220,132,.5);background:rgba(61,220,132,.07)}
+.row.bad{opacity:.72}
+.rank{flex:0 0 26px;text-align:center;font-weight:700;font-size:14px;color:var(--dim);
+  font-variant-numeric:tabular-nums;padding-top:2px}
+.row.best .rank{color:var(--ok)}
+.body{flex:1;min-width:0}
+.name{font:12.5px/1.4 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
+.stats{display:flex;gap:12px;flex-wrap:wrap;margin-top:6px;font-size:11.5px;color:var(--dim);
+  font-variant-numeric:tabular-nums}
+.stats b{color:var(--text);font-weight:600}
+.err{color:var(--err);font-size:11.5px;margin-top:4px;overflow-wrap:anywhere}
+.cp{flex:0 0 auto;font:inherit;font-size:12px;padding:6px 10px;border-radius:8px;
+  border:1px solid var(--line);background:#1B2129;color:var(--dim);cursor:pointer}
+.cp:active{color:var(--text)}
+.empty{color:var(--dim);font-size:12.5px;text-align:center;padding:16px 0}
+details{border-top:1px solid var(--line);margin-top:12px;padding-top:10px}
+summary{cursor:pointer;color:var(--dim);font-size:12.5px;user-select:none}
+.fail-list{margin:8px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:5px}
+.fail-list li{font:11.5px/1.4 ui-monospace,Menlo,monospace;color:var(--dim);
+  overflow-wrap:anywhere;display:flex;gap:8px}
+.fail-list li .why{color:var(--err);margin-left:auto;flex:0 0 auto}
+</style>
+</head>
+<body>
+<header>
+  <h1>GitHub 镜像测速</h1>
+  <p class="sub" id="sub">读固定文件测真实下载速度，按 512 KiB 等效耗时排名</p>
+</header>
+<main>
+  <div id="flash"></div>
+
+  <div class="panel">
+    <div class="seg">
+      <button id="m-list" class="on" type="button">节点列表</button>
+      <button id="m-one" type="button">单个镜像</button>
+    </div>
+    <div class="field">
+      <span class="flabel" id="lbl">节点池 JSON 地址</span>
+      <input id="src" type="url" inputmode="url" spellcheck="false" placeholder="https://">
+    </div>
+    <button id="go" class="btn primary" type="button">开始测速</button>
+  </div>
+
+  <div class="panel">
+    <div class="meta">
+      <span>目标 <b id="tgt">—</b></span>
+      <span>采样 <b id="sample">—</b></span>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div id="list"></div>
+    <div id="empty" class="empty">还没有测速结果</div>
+    <details id="failbox" hidden>
+      <summary id="failsum">不可用镜像</summary>
+      <ul class="fail-list" id="fails"></ul>
+    </details>
+  </div>
+</main>
+<script>
+(function(){
+  var MODE = 'list';
+  var POOL = '';
+  var busy = false;
+
+  var $ = function(id){ return document.getElementById(id); };
+  var src = $('src'), lbl = $('lbl'), go = $('go'), list = $('list'), empty = $('empty');
+  var flash = $('flash');
+
+  function say(text, kind){
+    flash.className = kind || '';
+    flash.textContent = text || '';
+  }
+  function fmtSize(n){
+    if (n >= 1048576) return (n / 1048576).toFixed(n % 1048576 ? 1 : 0) + ' MB';
+    return Math.round(n / 1024) + ' KB';
+  }
+  function fmtMs(sec){
+    if (sec == null) return '—';
+    var ms = sec * 1000;
+    return (ms >= 1000 ? (ms / 1000).toFixed(2) + ' s' : Math.round(ms) + ' ms');
+  }
+  function fmtSpeed(bps){
+    if (!bps) return '—';
+    if (bps >= 1048576) return (bps / 1048576).toFixed(2) + ' MB/s';
+    if (bps >= 1024) return (bps / 1024).toFixed(0) + ' KB/s';
+    return bps + ' B/s';
+  }
+  function trim(mirror){
+    return mirror.replace(/^https?:\/\//, '').replace(/\/$/, '');
+  }
+  function api(path, payload){
+    return fetch('api/' + path, {
+      method: payload ? 'POST' : 'GET',
+      headers: payload ? {'Content-Type': 'application/json'} : {},
+      body: payload ? JSON.stringify(payload) : undefined,
+      cache: 'no-store'
+    }).then(function(r){
+      return r.json().catch(function(){ throw new Error('HTTP ' + r.status); });
+    }).then(function(data){
+      if (!data || !data.ok) throw new Error((data && data.error) || '请求失败');
+      return data;
+    });
+  }
+  async function copy(text){
+    try { await navigator.clipboard.writeText(text); return true; } catch (_) {}
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (_) {}
+    ta.remove();
+    return ok;
+  }
+
+  function setMode(mode){
+    MODE = mode;
+    $('m-list').classList.toggle('on', mode === 'list');
+    $('m-one').classList.toggle('on', mode === 'one');
+    lbl.textContent = mode === 'list' ? '节点池 JSON 地址' : '镜像前缀';
+    src.value = mode === 'list' ? POOL : '';
+    src.placeholder = mode === 'list' ? POOL : 'https://ghfast.top/';
+  }
+
+  function render(rows, best){
+    list.innerHTML = '';
+    empty.hidden = rows.length > 0;
+    rows.forEach(function(item, i){
+      var row = document.createElement('div');
+      row.className = 'row' + (i === 0 ? ' best' : '');
+
+      var rank = document.createElement('div');
+      rank.className = 'rank';
+      rank.textContent = i + 1;
+
+      var body = document.createElement('div');
+      body.className = 'body';
+
+      var name = document.createElement('div');
+      name.className = 'name';
+      name.textContent = item.mirror;
+      body.appendChild(name);
+
+      var stats = document.createElement('div');
+      stats.className = 'stats';
+      stats.innerHTML =
+        '<span>首字节 <b>' + fmtMs(item.ttfb) + '</b></span>' +
+        '<span>速度 <b>' + fmtSpeed(item.speed) + '</b></span>' +
+        '<span>512KiB 等效 <b>' + fmtMs(item.eq) + '</b></span>' +
+        (item.full ? '' : '<span>测了 <b>' + fmtSize(item.bytes) + '</b></span>');
+      body.appendChild(stats);
+
+      var btn = document.createElement('button');
+      btn.className = 'cp';
+      btn.type = 'button';
+      btn.textContent = '复制';
+      btn.onclick = async function(){
+        say(await copy(item.mirror) ? '已复制 ' + item.mirror : '复制失败，长按选中手动复制', 'ok');
+      };
+
+      row.appendChild(rank);
+      row.appendChild(body);
+      row.appendChild(btn);
+      list.appendChild(row);
+    });
+  }
+
+  function renderFails(fails){
+    var box = $('failbox'), ul = $('fails');
+    ul.innerHTML = '';
+    $('failsum').textContent = '不可用镜像 ' + fails.length + ' 个';
+    box.hidden = fails.length === 0;
+    fails.forEach(function(item){
+      var li = document.createElement('li');
+      var name = document.createElement('span');
+      name.textContent = item.mirror;
+      var why = document.createElement('span');
+      why.className = 'why';
+      why.textContent = item.error || ('HTTP ' + (item.status || '?'));
+      li.appendChild(name);
+      li.appendChild(why);
+      ul.appendChild(li);
+    });
+  }
+
+  async function run(){
+    if (busy) return;
+    var raw = (src.value || '').trim();
+    if (!raw) { say(MODE === 'list' ? '先填节点池地址' : '先填镜像地址', 'err'); return; }
+
+    busy = true;
+    go.disabled = true;
+    empty.hidden = true;
+    list.innerHTML = '';
+    $('failbox').hidden = true;
+
+    try {
+      var mirrors;
+      if (MODE === 'list') {
+        say('拉取节点列表…', 'warn');
+        var data = await api('nodes', {url: raw});
+        mirrors = data.mirrors;
+      } else {
+        mirrors = [raw];
+      }
+      if (!mirrors.length) throw new Error('没有解析到镜像地址');
+
+      // 阶段一：分批筛可用，同时拿 TTFB
+      var probe = [];
+      var rest = mirrors.slice();
+      var rounds = 0;
+      while (rest.length && rounds < 8) {
+        say('探测可用性 ' + (mirrors.length - rest.length) + '/' + mirrors.length, 'warn');
+        var res = await api('probe', {targets: rest});
+        probe = probe.concat(res.results);
+        rest = res.pending || [];
+        rounds++;
+      }
+      if (rest.length) {
+        rest.forEach(function(m){ probe.push({mirror: m, ok: false, error: '超时未完成'}); });
+      }
+
+      var alive = probe.filter(function(x){ return x.ok; })
+        .sort(function(a, b){ return a.ttfb - b.ttfb; });
+      var fails = probe.filter(function(x){ return !x.ok; })
+        .sort(function(a, b){ return a.mirror.localeCompare(b.mirror); });
+      renderFails(fails);
+
+      if (!alive.length) throw new Error('没有可用镜像（共 ' + mirrors.length + ' 个全部失败）');
+
+      // 阶段二：只对 TTFB 最好的若干个测真实吞吐
+      var top = alive.slice(0, 12).map(function(x){ return x.mirror; });
+      say('下载测速 0/' + top.length, 'warn');
+      var bench = await api('bench', {targets: top});
+      var ranked = bench.results.filter(function(x){ return x.ok; }).slice(0, 3);
+      render(ranked);
+      bench.results.forEach(function(item){
+        if (!item.ok) fails.push(item);
+      });
+      renderFails(fails.sort(function(a, b){ return a.mirror.localeCompare(b.mirror); }));
+      say(ranked.length
+        ? '完成：' + top.length + ' 个参与测速，取前 3 名'
+        : '下载测速全部失败，看下面不可用原因', ranked.length ? 'ok' : 'err');
+    } catch (err) {
+      say(err.message || String(err), 'err');
+      if (!list.children.length) empty.hidden = false;
+    } finally {
+      busy = false;
+      go.disabled = false;
+    }
+  }
+
+  $('m-list').onclick = function(){ setMode('list'); };
+  $('m-one').onclick = function(){ setMode('one'); };
+  go.onclick = run;
+
+  window.__onShow = function(){
+    if (POOL && MODE === 'list' && !busy && !src.value) src.value = POOL;
+  };
+
+  api('state').then(function(data){
+    POOL = data.pool || '';
+    $('tgt').textContent = data.target.replace(/^https?:\/\//, '');
+    $('sample').textContent = fmtSize(data.sample);
+    if (!src.value) src.value = POOL;
+  }).catch(function(err){
+    say('读取配置失败：' + err.message, 'err');
+  });
+})();
+</script>
+</body>
+</html>

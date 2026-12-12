@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "Potential 扩展仓库",
-  "updated": "2026-12-11",
+  "updated": "2026-12-12",
   "extensions": [
     {
       "id": "example-remote-demo",
@@ -107,6 +107,24 @@
         "manifest.json",
         "main.py",
         "web/index.html"
+      ]
+    },
+    {
+      "id": "gh-mirror-bench",
+      "name": "GitHub 镜像测速",
+      "version": "1.0.0",
+      "description": "对 GitHub 加速镜像做真实 HTTP 下载测速：输入单个镜像或节点池 JSON，按 512KiB 等效耗时排名，给出可用镜像前缀",
+      "color": "#E36209",
+      "permissions": [
+        "net"
+      ],
+      "type": "app",
+      "path": "gh-mirror-bench",
+      "files": [
+        "manifest.json",
+        "main.py",
+        "web/index.html",
+        "icon.svg"
       ]
     },
     {

@@ -1,14 +1,14 @@
 {
   "id": "repl",
   "name": "Python REPL",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "entry": "main",
   "permissions": [
     "net",
     "notify",
     "task",
     "port",
-    "store",
+    "shared",
     "bus",
     "service",
     "storage"

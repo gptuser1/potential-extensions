@@ -56,7 +56,7 @@
 ## 副作用
 
 - `fs`：latest.png 落图本体
-- `store`：matplotlib-plot.last 存元数据(不含图本体)
+- `shared`：matplotlib-plot.last 存元数据(不含图本体)
 - `bus`：发布 matplotlib-plot.drawn，payload {points, at}
 
 ## 调用示例

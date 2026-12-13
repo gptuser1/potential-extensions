@@ -2,8 +2,8 @@
 
 B4 的接收侧样板，演示四件事：
   ctx.bus.on("demo.*", fn)      通配订阅，以后加 demo.foo 也会进来
-  ctx.store.get("pulse.last")   读别人写的数据（读不限，写才限前缀）
-  ctx.store.set("counter.*")    写自己的共享键
+  ctx.shared.get("pulse.last")   读别人写的数据（读不限，写才限前缀）
+  ctx.shared.set("counter.*")    写自己的共享键
   ctx.use("pulse.info")         同步调用别人的能力，拿到的不是存下来的旧值
 
 事件是异步的：fire() 返回时，这里可能还没执行。页面因此轮询 state。
@@ -15,9 +15,9 @@ import time
 def setup(ctx):
     def on_event(payload):
         p = payload or {}
-        total = ctx.store.get("counter.total", 0) + 1
-        ctx.store.set("counter.total", total)
-        ctx.store.set("counter.last", {"n": p.get("n"), "at": time.time()})
+        total = ctx.shared.get("counter.total", 0) + 1
+        ctx.shared.set("counter.total", total)
+        ctx.shared.set("counter.last", {"n": p.get("n"), "at": time.time()})
         ctx.kv.set("total", total)
         ctx.log.info(f"收到第 {total} 个事件：{p}")
 
@@ -34,22 +34,22 @@ def setup(ctx):
 
         return {
             "ok": True,
-            "total": ctx.store.get("counter.total", 0),
-            "last": ctx.store.get("counter.last"),
-            "pulseLast": ctx.store.get("pulse.last"),
+            "total": ctx.shared.get("counter.total", 0),
+            "last": ctx.shared.get("counter.last"),
+            "pulseLast": ctx.shared.get("pulse.last"),
             "service": remote,
             "subs": ctx.bus.subscribers("demo.tick"),
         }
 
     def reset():
-        ctx.store.set("counter.total", 0)
-        ctx.store.set("counter.last", None)
+        ctx.shared.set("counter.total", 0)
+        ctx.shared.set("counter.last", None)
         ctx.kv.set("total", 0)
         return {"ok": True, "total": 0}
 
     def card():
-        total = ctx.store.get("counter.total", 0)
-        last = ctx.store.get("counter.last") or {}
+        total = ctx.shared.get("counter.total", 0)
+        last = ctx.shared.get("counter.last") or {}
         return {
             "value": total,
             "hint": f"最近一次 n={last.get('n')}" if last.get("n") is not None else "还没收到事件",

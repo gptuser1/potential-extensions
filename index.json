@@ -43,12 +43,12 @@
     {
       "id": "example-counter",
       "name": "计数器",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "description": "订阅 demo.*，每收到一个事件就把总数 +1；能读到脉冲写下的最近一次",
       "color": "#3DDC84",
       "permissions": [
         "bus",
-        "store",
+        "shared",
         "service"
       ],
       "path": "example-counter",
@@ -163,12 +163,12 @@
     {
       "id": "example-pulse",
       "name": "脉冲",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "description": "每按一次往总线发一个 demo.tick，演示跨扩展事件与共享存储",
       "color": "#FFB020",
       "permissions": [
         "bus",
-        "store",
+        "shared",
         "service"
       ],
       "path": "example-pulse",
@@ -249,7 +249,7 @@
     {
       "id": "repl",
       "name": "Python REPL",
-      "version": "1.5.0",
+      "version": "1.5.1",
       "description": "手机上的 Python 交互解释器：变量跨输入保留，可按 / 开头的虚拟路径执行文件，通过跨扩展服务调用其他扩展，并把脚本执行能力作为 repl.run 服务对外提供",
       "color": "#3DDC84",
       "permissions": [
@@ -257,7 +257,7 @@
         "notify",
         "task",
         "port",
-        "store",
+        "shared",
         "bus",
         "service",
         "storage"
@@ -346,12 +346,12 @@
     {
       "id": "matplotlib-plot",
       "name": "Matplotlib 绘图",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "description": "把一组数字画成折线图：Agg 后端出图，页面显示最近一张；绘图能力同时作为跨扩展服务提供，可在 repl 里调用",
       "color": "#4C8DFF",
       "permissions": [
         "service",
-        "store",
+        "shared",
         "bus"
       ],
       "deps": [

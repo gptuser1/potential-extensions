@@ -2,7 +2,7 @@
 
 B4 的发送侧样板，四件事：
   ctx.bus.publish("demo.tick", ...)   广播，不等回执
-  ctx.store.set("pulse.last", ...)    留一份最近状态，没订阅的人也能看到
+  ctx.shared.set("pulse.last", ...)    留一份最近状态，没订阅的人也能看到
   ctx.service.provide("pulse.info")   暴露一个可被同步调用的能力
   ctx.kv.set("sent", n)               自己的计数，属于私有数据
 
@@ -22,19 +22,19 @@ def setup(ctx):
         listeners = ctx.bus.publish("demo.tick", {"n": n, "at": at})
 
         ctx.kv.set("sent", n)
-        ctx.store.set(
+        ctx.shared.set(
             "pulse.last", {"n": n, "at": at, "listeners": listeners}
         )
         return {"ok": True, "sent": n, "listeners": listeners, "at": at}
 
     def snapshot():
-        return {"sent": ctx.kv.get("sent", 0), "last": ctx.store.get("pulse.last")}
+        return {"sent": ctx.kv.get("sent", 0), "last": ctx.shared.get("pulse.last")}
 
     def state():
         return {
             "ok": True,
             "sent": ctx.kv.get("sent", 0),
-            "last": ctx.store.get("pulse.last"),
+            "last": ctx.shared.get("pulse.last"),
             "listeners": ctx.bus.subscribers("demo.tick"),
         }
 
@@ -46,7 +46,7 @@ def setup(ctx):
     )
 
     def card():
-        last = ctx.store.get("pulse.last")
+        last = ctx.shared.get("pulse.last")
         return {
             "value": ctx.kv.get("sent", 0),
             "hint": f"最近 n={last['n']}" if last else "还没发过",

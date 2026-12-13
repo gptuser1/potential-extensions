@@ -43,7 +43,7 @@ App 从本仓库按需下载（只拉 `index.json` 里列出的文件），装�
    `msgpack`/`cffi`/`pyyaml`，以 App 的 `pkgmgr.VERIFIED` 为准）。门控由 App 做：
    缺库则不可获取/启用。**扩展不要自己检测、不要自己 pip install。**
 7. 不提交密钥、token、用户数据、`data/`、`__pycache__`、`.git/`、日志。
-8. 不 `import` 别的扩展。跨扩展通信用 `ctx.store` / `ctx.bus` / `ctx.service`。
+8. 不 `import` 别的扩展。跨扩展通信用 `ctx.shared` / `ctx.bus` / `ctx.service`。
 9. 不把长任务放进 `setup()` 或同步 HTTP handler。单次扩展调用上限 **5 秒**（看门狗）。
 10. 页面请求自己的 API 一律用相对路径：`fetch('api/...')`。
 11. 新扩展复制 `example-remote-demo/` 的结构，但必须换掉 `id`、`name`、`version`、文案和图标。
@@ -85,8 +85,8 @@ App 从本仓库按需下载（只拉 `index.json` 里列出的文件），装�
 - **调用**：`ctx.use(name).method(...)`（等价 `ctx.service.use(name).method(...)`）。同步执行，直接拿到返回值；提供方抛异常会包成 `ServiceError` 传给调用方。
 - **发现**：`ctx.list_services()` 列出现有服务、提供方与方法。
 - **权限**：提供与调用都必须在 `permissions` 中声明 `service`；未声明时 `ctx.service` / `ctx.use` 会抛 `PermissionError`。
-- **分工**：`service` 要结果（请求—响应），`bus` 发通知（不等回执），`store` 留读模型（最近状态）。三者不互相替代，也不重复存同一份数据。
-- **`store` 边界**：只能写自己扩展 id 前缀的 key（如 `matplotlib-plot.last`），读不限；单值上限 256 KB，图片等大对象写进 `ctx.fs`（持久），store 里只放元数据与路径。
+- **分工**：`service` 要结果（请求—响应），`bus` 发通知（不等回执），`shared` 留读模型（最近状态）。三者不互相替代，也不重复存同一份数据。
+- **`shared` 边界**：只能写自己扩展 id 前缀的 key（如 `matplotlib-plot.last`），读不限；单值上限 256 KB，图片等大对象写进 `ctx.fs`（持久），shared 里只放元数据与路径。
 - 代理不绑定对象，每次调用按名字现查；提供方重载后调用方手里的代理继续有效。
 
 ### NEVER
@@ -223,7 +223,7 @@ SERVICE.md。这样接口变更只改一处，脚本负责派生，杜绝多处�
          success: {example: {...}, notes: ["..."]}
          failure: {raises: false, example: {ok: false, error: "..."}}
        constraints: ["5s 看门狗", "..."]
-   side_effects: {store: "...", bus: "...", fs: "..."}   # 可选
+   side_effects: {shared: "...", bus: "...", fs: "..."}   # 可选
    http_routes: [{method: GET, path: /latest, desc: "..."}]  # 可选
    example: |
      ctx.use("<service>").method(...)

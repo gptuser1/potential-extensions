@@ -4,7 +4,7 @@
   * ns 是持久命名空间，变量 / 函数 / import 跨多次执行保留（REPL 的灵魂）。
   * 末行若是表达式，单独 eval 回显值；其余语句 exec。
   * stdout / stderr 重定向到缓冲区，随结果一起回传。
-  * ctx 注入命名空间，可现场探索 kv / db / bus / store / http / vfs 等全部
+  * ctx 注入命名空间，可现场探索 kv / db / bus / shared / http / vfs 等全部
     能力，相当于一个运行时控制台，写扩展时调试非常顺手。
   * run_file(path) / POST /run {path}：按「路径」读取源码并执行，复用同一
     命名空间与同一套执行/回显逻辑；路径直接交给 ctx.vfs 的虚拟根。
@@ -87,7 +87,7 @@ def _help():
         "  r = ctx.use('matplotlib-plot.draw').draw(x='1 2 3', y='4 5 6')\n"
         "      —— 跨扩展服务调用：在 repl 里画图，切到绘图扩展能看到\n"
         "      （返回值含 base64 图，建议赋值给变量，别让它作为末行回显）\n"
-        "  ctx.http / notify / task / port / store / bus / service —— 已授权\n"
+        "  ctx.http / notify / task / port / shared / bus / service —— 已授权\n"
         "  dir(ctx) 列出全部能力；ctx.list_services() 看注册的服务\n"
         "  末行写表达式会回显值；print() 的输出单独显示\n"
         "  for / def / 括号未闭合会进入续行（提示符变 ...），写完再运行\n"

@@ -9,11 +9,11 @@ APP 会禁止启用，页面不会 import 失败。
   * service：ctx.use("matplotlib-plot.draw").draw(...) 同步取回 PNG。
              ★ 对外契约（签名 / 返回 / 副作用 / 失败）见 SERVICE.md（由下方围栏块自动生成）★
   * HTTP   ：POST /draw（同 draw 逻辑）、GET /latest、GET /version。
-  * store  ：matplotlib-plot.last 存「最近一张」元数据（不含图本体）。
+  * shared ：matplotlib-plot.last 存「最近一张」元数据（不含图本体）。
   * bus    ：发布 matplotlib-plot.drawn，payload {points, at}。
   * fs     ：latest.png 落图本体。
 
-分工纪律：service 要结果、bus 发通知、store 留读模型、fs 放大对象。
+分工纪律：service 要结果、bus 发通知、shared 留读模型、fs 放大对象。
 
 .. service-api:: matplotlib-plot.draw
    service: matplotlib-plot.draw
@@ -38,7 +38,7 @@ APP 会禁止启用，页面不会 import 失败。
            raises: false
            example: {ok: false, error: "X/Y 点数不一致：2 vs 3"}
        constraints: ["单次数据点上限 2000(MAX_POINTS)", "x/y 为空、含非数字、点数不一致都会 {ok:false}"]
-   side_effects: {fs: "latest.png 落图本体", store: "matplotlib-plot.last 存元数据(不含图本体)", bus: "发布 matplotlib-plot.drawn，payload {points, at}"}
+   side_effects: {fs: "latest.png 落图本体", shared: "matplotlib-plot.last 存元数据(不含图本体)", bus: "发布 matplotlib-plot.drawn，payload {points, at}"}
    http_routes:
      - {method: GET, path: /latest, desc: "最近一张的 {ok, image, points, at, title}"}
      - {method: GET, path: /version, desc: "{ok, matplotlib: 版本}"}
@@ -143,8 +143,8 @@ def setup(ctx):
         except Exception as e:
             ctx.log.warn("保存最新图失败：" + type(e).__name__ + ": " + str(e))
         try:
-            # store 只放元数据：单值上限 256 KB，base64 图本体塞进去会超限。
-            ctx.store.set(LAST_KEY, {
+            # shared 只放元数据：单值上限 256 KB，base64 图本体塞进去会超限。
+            ctx.shared.set(LAST_KEY, {
                 "points": points,
                 "at": at,
                 "title": result["title"],
@@ -165,10 +165,10 @@ def setup(ctx):
         return (200 if d["ok"] else 400), d
 
     def latest():
-        """本扩展页面读取「最近一张」：图本体在 fs，元数据在 store。"""
+        """本扩展页面读取「最近一张」：图本体在 fs，元数据在 shared。"""
         meta = None
         try:
-            meta = ctx.store.get(LAST_KEY)
+            meta = ctx.shared.get(LAST_KEY)
         except Exception:
             meta = None
         try:

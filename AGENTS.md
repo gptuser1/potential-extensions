@@ -61,8 +61,8 @@ App 从本仓库按需下载（只拉 `index.json` 里列出的文件），装�
 - 接口与 `ctx.fs` 同构：`read_text/read_bytes/read_json/write_*/exists/is_file/
   is_dir/size/list/walk`。差别只有路径空间：`ctx.fs` 收相对路径，`ctx.vfs`
   收 `/` 开头路径；越界、`..`、控制字符由 `ctx.vfs` 统一裁定。
-- **不要直接用 `ctx.mount`**：它是内核的卷注册表，留给管理页面。扩展侧出现
-  `ctx.mount` / `names()` / `get()` 就等于把内核概念漏到了用户视角。
+- **卷注册表不进 `ctx`**：`ctx.mount` 已移除，扩展只用 `ctx.vfs`。管理页面自己列卷，
+  扩展把卷当 `/` 下的目录用即可。
 - `ctx.fs` / `ctx.cache` / `ctx.kv` / `ctx.db` 是每个扩展自己的私有数据面，
   **不在这棵树里**，互不可见，也不需要声明权限；别把它们挂进虚拟根。
 - 权限：用 `ctx.vfs` 需在 `permissions` 里声明 `storage`。
@@ -97,7 +97,7 @@ App 从本仓库按需下载（只拉 `index.json` 里列出的文件），装�
 - 不要直接暴露 Android / Java API（Activity、Context、Intent）；需要系统能力就让内核加接口。
 - 不要在扩展里自己 `pip install` 或下载库；用 `deps` 声明，交给 App 的门控与设置页安装。
 - 不要在 `setup()` 里死循环、做网络等待或长时间计算。
-- 不要用绝对路径或 `../` 访问 `ctx.fs` / `ctx.cache` / `ctx.mount`，会被 `PermissionError` 拦下。
+- 不要用绝对路径或 `../` 访问 `ctx.fs` / `ctx.cache` / `ctx.vfs`，会被 `PermissionError` 拦下。
 - 不要把唯一副本放进 `ctx.cache`，用户随时可能清缓存。
 
 ---

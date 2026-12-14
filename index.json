@@ -228,8 +228,8 @@
     {
       "id": "ai-assistant",
       "name": "AI 助手",
-      "version": "0.6.2",
-      "description": "AI 助手：聊天模式自由对话，工作模式按结构化契约生成 Python 脚本落盘 vfs，由用户选择是否交 repl 执行",
+      "version": "0.7.0",
+      "description": "AI 助手：支持 OpenAI 兼容与 Cloudflare Workers AI 供应商；聊天模式自由对话，工作模式按结构化契约生成 Python 脚本落盘 vfs，由用户选择是否交 repl 执行",
       "color": "#7C5CFF",
       "permissions": [
         "net",
@@ -240,6 +240,7 @@
       "files": [
         "manifest.json",
         "main.py",
+        "providers.py",
         "web/index.html",
         "doc/INDEX.md",
         "doc/repl-env.md",

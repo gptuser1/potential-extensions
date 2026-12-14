@@ -84,12 +84,26 @@
 <div id="mask">
   <div id="panel">
     <h3>AI 助手设置</h3>
-    <label>Base URL</label>
-    <input id="cfg_base_url" placeholder="https://api.siliconflow.cn/v1">
-    <label>API Key</label>
-    <input id="cfg_api_key" type="password" placeholder="sk-…">
+    <label>供应商</label>
+    <select id="cfg_provider">
+      <option value="cloudflare" selected>Cloudflare Workers AI</option>
+      <option value="openai">OpenAI 兼容（硅基流动等）</option>
+    </select>
+    <div id="cfg_openai_fields">
+      <label>Base URL</label>
+      <input id="cfg_base_url" placeholder="https://api.siliconflow.cn/v1">
+    </div>
+    <div id="cfg_cf_fields" style="display:none">
+      <label>Account ID</label>
+      <input id="cfg_cf_account_id" placeholder="32 位账户 ID" spellcheck="false">
+      <p class="hint" style="margin:4px 0">用官网 OpenAI 兼容端点时：供应商选「OpenAI 兼容」，Base URL 填 …/ai/v1。</p>
+    </div>
+    <label>API Key / Token</label>
+    <input id="cfg_api_key" type="password" placeholder="sk-… 或 cfut_…">
     <label>模型</label>
     <input id="cfg_model" placeholder="Qwen/Qwen3-8B">
+    <label>最大生成 Token</label>
+    <input id="cfg_max_tokens" placeholder="4096" spellcheck="false">
     <label>运行模式</label>
     <select id="cfg_mode">
       <option value="work">工作模式（结构化）</option>
@@ -199,11 +213,10 @@ function renderChat(text){
 async function runScript(name, code, card){
   const out = card.querySelector('.out');
   out.textContent = '写入并运行中…';
-  // 先落盘（若助手已写盘可省，这里保证卡片可独立执行）
-  await api('scripts'); // noop keepalive
+  // 把卡片自带的源码一起提交，后端先落盘再执行；不依赖助手是否调过 write_file。
   let r;
   try {
-    r = await api('run', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({name})});
+    r = await api('run', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({name, content: code})});
   } catch(e){ out.innerHTML = '<span class="err">请求失败：'+e.message+'</span>'; return; }
   if (!r.ok){ out.innerHTML = '<span class="err">'+r.error+'</span>'; return; }
   const res = r.result || {};
@@ -407,11 +420,26 @@ const mask = document.getElementById('mask');
 const tip = document.getElementById('tip');
 function setVal(id, v){ if (v !== undefined && v !== null) document.getElementById(id).value = v; }
 
+// 按供应商切换「Base URL / Account ID」字段与默认占位提示
+function applyProviderFields(provider){
+  const cf = provider === 'cloudflare';
+  document.getElementById('cfg_openai_fields').style.display = cf ? 'none' : 'block';
+  document.getElementById('cfg_cf_fields').style.display = cf ? 'block' : 'none';
+  document.getElementById('cfg_model').placeholder = cf ? '@cf/ibm-granite/granite-4.0-h-micro' : 'Qwen/Qwen3-8B';
+  document.getElementById('cfg_api_key').placeholder = cf ? 'cfut_…' : 'sk-…';
+}
+document.getElementById('cfg_provider').onchange = e => applyProviderFields(e.target.value);
+
 async function openSettings(){
   let c; try { c = await api('config'); } catch(e){ tip.style.display='block'; tip.textContent='读取配置失败：'+e.message; mask.classList.add('show'); return; }
   const cfg = c.config || {};
+  const provider = cfg.provider || 'cloudflare';
+  setVal('cfg_provider', provider);
+  applyProviderFields(provider);
   setVal('cfg_base_url', cfg.base_url || 'https://api.siliconflow.cn/v1');
-  setVal('cfg_model', cfg.model || 'Qwen/Qwen3-8B');
+  setVal('cfg_cf_account_id', cfg.cf_account_id || '');
+  setVal('cfg_model', cfg.model || (provider === 'cloudflare' ? '@cf/ibm-granite/granite-4.0-h-micro' : 'Qwen/Qwen3-8B'));
+  setVal('cfg_max_tokens', cfg.max_tokens || '4096');
   setVal('cfg_mode', cfg.mode || 'work');
   setVal('cfg_enable_thinking', String(cfg.enable_thinking || 'false'));
   setVal('cfg_strict_tools', String(cfg.strict_tools || 'true'));
@@ -419,7 +447,8 @@ async function openSettings(){
   setVal('cfg_script_dir', cfg.script_dir || '/home/scripts');
   document.getElementById('cfg_api_key').value = '';
   tip.style.display = cfg.has_api_key ? 'none' : 'block';
-  tip.textContent = cfg.has_api_key ? '' : '⚠ 尚未配置 API Key，请先填写并保存，否则请求会失败。';
+  const need = provider === 'cloudflare' ? 'API Token 与 Account ID' : 'API Key';
+  tip.textContent = cfg.has_api_key ? '' : ('⚠ 尚未配置 ' + need + '，请先填写并保存，否则请求会失败。');
   mask.classList.add('show');
 }
 function closeSettings(){ mask.classList.remove('show'); }
@@ -429,8 +458,11 @@ document.getElementById('cancel').onclick = closeSettings;
 mask.addEventListener('click', e=>{ if (e.target === mask) closeSettings(); });
 document.getElementById('save').onclick = async ()=>{
   const body = {
+    provider: document.getElementById('cfg_provider').value,
     base_url: document.getElementById('cfg_base_url').value.trim(),
+    cf_account_id: document.getElementById('cfg_cf_account_id').value.trim(),
     model: document.getElementById('cfg_model').value.trim(),
+    max_tokens: document.getElementById('cfg_max_tokens').value.trim(),
     mode: document.getElementById('cfg_mode').value,
     enable_thinking: document.getElementById('cfg_enable_thinking').value,
     strict_tools: document.getElementById('cfg_strict_tools').value,
@@ -461,7 +493,8 @@ document.getElementById('save').onclick = async ()=>{
   const cfg = c.config || {};
   const m = document.getElementById('mode'); if (m && cfg.mode) m.value = cfg.mode;
   if (!cfg.has_api_key){
-    add('assistant', '<span class="hint">首次使用请点 ⚙ 填写 API Key 等参数，否则请求会失败。</span>');
+    const need = (cfg.provider || 'cloudflare') === 'cloudflare' ? 'API Token 与 Account ID' : 'API Key';
+    add('assistant', '<span class="hint">首次使用请点 ⚙ 填写 ' + need + ' 等参数，否则请求会失败。</span>');
   }
 })();
 

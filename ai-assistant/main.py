@@ -7,11 +7,19 @@
 - 脚本生成后展示在扩展页，由用户自己决定是否执行；点「执行」才走 run 路由，
   由后端调 repl.run service 跑 vfs 里的脚本。执行不经过 LLM。
 
-依赖内核能力：ctx.net(http)/ctx.storage(vfs)/ctx.service(use repl.run)/ctx.route/ctx.kv。
-配置（base_url/api_key/model/mode/stream/script_dir/...）不存在伪造的 manifest
-settings 里，而是由用户在扩展网页的设置面板填写，经 config 路由落进 ctx.kv
-（本扩展私有），_conf 统一从 ctx.kv 读。扩展路由统一不带 /api 前缀——内核
-分发时已剥离。
+LLM 供应商经 providers.py 适配：openai=OpenAI 兼容 chat/completions（硅基流动），
+cloudflare=Workers AI 原生 /ai/run/{model}（model 在 URL、响应包 result、
+strict 工具参数双重编码等差异都在 provider 里吸收）。_run_agent 只面向 provider
+接口，加第三家只改 providers.py，不碰 agent loop。Cloudflare 也提供 /ai/v1
+OpenAI 兼容端点，想用就把 provider 选 openai、base_url 填 .../ai/v1。
+
+依赖内核能力：ctx.http(net)/ctx.storage(vfs)/ctx.service(use repl.run)/ctx.route/ctx.kv
+（HTTP 实际走 requests，内核把网络能力暴露在 ctx.http）。
+配置（provider/base_url/cf_account_id/api_key/model/max_tokens/mode/stream/
+script_dir/...）不存在伪造的 manifest settings 里，而是由用户在扩展网页的设置
+面板填写，经 config 路由落进 ctx.kv（本扩展私有），_conf 统一从 ctx.kv 读。
+api_key 与 account_id 只由用户输入、只落私有 kv，不写进代码或清单。
+扩展路由统一不带 /api 前缀——内核分发时已剥离。
 
 流式输出（stream=true，默认开）：LLM 逐 chunk 返回，思考增量在
 delta.reasoning_content、正文在 delta.content、工具调用按 index 分片。
@@ -28,6 +36,8 @@ import threading
 
 import requests
 
+from . import providers as providersmod
+
 DOC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "doc")
 DEFAULT_SCRIPT_DIR = "/home/scripts"   # 默认脚本目录；用户可在设置面板改（repl 需同树）
 MAX_TURNS = 6                          # agent loop 最大轮数，防 read_doc 死循环
@@ -39,9 +49,12 @@ LLM_MAX_RETRIES = 1                    # 仅对读超时重试（网络抖动）
 _jobs = {}                             # job_id -> {state, ...}，进程内；新对话不清理也无害
 
 DEFAULTS = {
+    "provider": "cloudflare",              # 默认 Cloudflare 原生；openai=OpenAI 兼容
     "base_url": "https://api.siliconflow.cn/v1",
+    "cf_account_id": "",                   # Cloudflare Account ID，用户在设置面板填，不进代码
     "api_key": "",
-    "model": "Qwen/Qwen3-8B",
+    "model": "@cf/ibm-granite/granite-4.0-h-micro",
+    "max_tokens": "4096",                  # 原生 /ai/run 默认 256 会截断脚本，统一给足
     "mode": "work",
     "enable_thinking": "false",
     "strict_tools": "true",
@@ -73,6 +86,21 @@ def _script_dir(ctx):
     return _norm_script_dir(raw.get("script_dir")) or DEFAULT_SCRIPT_DIR
 
 
+def _norm_provider(value):
+    """provider 归一：未知值回退默认值，避免旧配置/手填错值打挂 agent loop 或前端下拉。"""
+    s = str(value or DEFAULTS["provider"]).lower().strip()
+    return s if s in ("openai", "cloudflare") else DEFAULTS["provider"]
+
+
+def _norm_pos_int(value, default):
+    """正整数配置：非法/缺省回退 default。"""
+    try:
+        n = int(str(value).strip())
+        return n if n > 0 else default
+    except Exception:
+        return default
+
+
 def _norm_script_dir(value):
     """只接受 / 开头的绝对路径、无 .. 段、无控制字符、非根；否则返回空串。"""
     s = str(value or "").strip()
@@ -88,10 +116,14 @@ def _conf(ctx):
     def g(k):
         return raw.get(k, DEFAULTS.get(k, ""))
     mode = (str(g("mode") or "work").lower().strip() or "work")
+    provider = _norm_provider(g("provider"))
     return {
+        "provider": provider,
         "base_url": (g("base_url") or DEFAULTS["base_url"]).rstrip("/"),
+        "cf_account_id": str(g("cf_account_id") or "").strip(),
         "api_key": g("api_key") or "",
         "model": g("model") or DEFAULTS["model"],
+        "max_tokens": _norm_pos_int(g("max_tokens"), 4096),
         # 思考开关：硅基流动对 Qwen3 等混合推理模型用 enable_thinking 控制。
         # 默认关，要开需显式传 true；无论开关都带上该字段（Qwen3 默认开思考，不传 false 关不掉）。
         "enable_thinking": (str(g("enable_thinking") or "false").lower()
@@ -118,8 +150,12 @@ def _public_config(ctx):
     """给前端的设置回显：api_key 只回是否已配置，不回明文。"""
     raw = _load_raw(ctx)
     return {
+        "provider": _norm_provider(raw.get("provider")),
+        "providers": providersmod.all_providers(),
         "base_url": raw.get("base_url", DEFAULTS["base_url"]),
+        "cf_account_id": raw.get("cf_account_id", DEFAULTS["cf_account_id"]),
         "model": raw.get("model", DEFAULTS["model"]),
+        "max_tokens": str(raw.get("max_tokens", DEFAULTS["max_tokens"])),
         "mode": raw.get("mode", DEFAULTS["mode"]),
         "enable_thinking": str(raw.get("enable_thinking", DEFAULTS["enable_thinking"])),
         "strict_tools": str(raw.get("strict_tools", DEFAULTS["strict_tools"])),
@@ -132,7 +168,8 @@ def _public_config(ctx):
 def _save_config(ctx, data):
     """合并保存用户配置到 ctx.kv；api_key 仅当显式传非空值才覆盖，避免回显抹掉已存 key。"""
     raw = _load_raw(ctx)
-    for k in ("base_url", "model", "mode", "enable_thinking", "strict_tools", "stream"):
+    for k in ("provider", "base_url", "cf_account_id", "model", "max_tokens",
+              "mode", "enable_thinking", "strict_tools", "stream"):
         if data.get(k) is not None:
             raw[k] = str(data[k])
     if data.get("script_dir") is not None:
@@ -350,13 +387,13 @@ def _system_prompt(use_schema, script_dir=DEFAULT_SCRIPT_DIR):
 
 
 # ---------------------------------------------------------------- LLM 调用
-def _post_chat(ctx, cfg, body):
+def _post_chat(ctx, cfg, body, provider):
     """调用 chat/completions；读超时给足时间并对网络抖动重试一次。
 
-    失败抛带可读中文的异常（保留原始错误文本，便于定位），不吞细节。
+    URL / headers 由 provider 构造；失败抛带可读中文的异常（保留原始错误文本），不吞细节。
     """
-    url = cfg["base_url"] + "/chat/completions"
-    headers = {"Authorization": "Bearer " + cfg["api_key"]}
+    url = provider.endpoint(cfg)
+    headers = provider.headers(cfg)
     timeout = (LLM_CONNECT_TIMEOUT, LLM_READ_TIMEOUT)
     for attempt in range(LLM_MAX_RETRIES + 1):
         try:
@@ -375,15 +412,16 @@ def _post_chat(ctx, cfg, body):
             raise RuntimeError("网络请求失败：%s" % e)
 
 
-def _post_chat_stream(ctx, cfg, body, job):
+def _post_chat_stream(ctx, cfg, body, job, provider):
     """流式调用 chat/completions（SSE）。
 
     逐 chunk 把正文/思考增量累加进 job["content"] / job["reasoning"]，前端轮询即可逐字渲染。
     工具调用按 index 分片累积（id/name/arguments 可能分多个 chunk 到达），
-    最终组装成与非流式同构的 message 返回，让 agent loop 后续逻辑保持不变。
+    最终组装成与非流式同构的 message（经 provider 归一）返回，让 agent loop 后续逻辑不变。
+    URL / headers / choices 提取 / message 归一一律走 provider。
     """
-    url = cfg["base_url"] + "/chat/completions"
-    headers = {"Authorization": "Bearer " + cfg["api_key"]}
+    url = provider.endpoint(cfg)
+    headers = provider.headers(cfg)
     timeout = (LLM_CONNECT_TIMEOUT, LLM_READ_TIMEOUT)
 
     def _open():
@@ -408,10 +446,17 @@ def _post_chat_stream(ctx, cfg, body, job):
     resp = _open()
     try:
         if resp.status_code != 200:
-            raise RuntimeError("LLM %d: %s" % (resp.status_code, resp.text[:200]))
+            # Cloudflare 错误体常在 JSON 里给更具体的 message，尽量带出来
+            detail = resp.text[:300]
+            try:
+                j = resp.json()
+                if j.get("errors"):
+                    detail = json.dumps(j["errors"], ensure_ascii=False)[:300]
+            except Exception:
+                pass
+            raise RuntimeError("LLM %d: %s" % (resp.status_code, detail))
 
         content_parts = []          # 本轮正文分片
-        reasoning_parts = []        # 本轮思考分片
         tool_acc = {}               # index -> {"id","name","arguments_parts"}
 
         for raw in resp.iter_lines():
@@ -433,7 +478,7 @@ def _post_chat_stream(ctx, cfg, body, job):
                 chunk = json.loads(data)
             except ValueError:
                 continue
-            choices = chunk.get("choices") or []
+            choices = provider.stream_choices(chunk)
             if not choices:
                 continue
             delta = choices[0].get("delta") or {}
@@ -441,7 +486,6 @@ def _post_chat_stream(ctx, cfg, body, job):
             # 思考过程增量：硅基流动/Qwen3 的 reasoning_content
             reasoning = delta.get("reasoning_content")
             if reasoning:
-                reasoning_parts.append(reasoning)
                 job["reasoning"] = job.get("reasoning", "") + reasoning
             # 正文增量
             piece = delta.get("content")
@@ -468,9 +512,6 @@ def _post_chat_stream(ctx, cfg, body, job):
             pass
 
     content = "".join(content_parts)
-    if reasoning_parts:
-        # 思考片段并入本轮正文前缀用特殊标记，前端单独展示 reasoning 字段，不塞进 content
-        pass
     tool_calls = []
     for idx in sorted(tool_acc):
         acc = tool_acc[idx]
@@ -482,7 +523,7 @@ def _post_chat_stream(ctx, cfg, body, job):
     msg = {"role": "assistant", "content": content}
     if tool_calls:
         msg["tool_calls"] = tool_calls
-    return msg
+    return provider.normalize_message(msg)
 
 
 # ---------------------------------------------------------------- agent loop
@@ -500,6 +541,7 @@ def _run_agent(ctx, job, user_text, history):
         if not cfg["api_key"]:
             job.update(state="error", error="未配置 API Key，请到设置页填写")
             return
+        provider = providersmod.get_provider(cfg["provider"])
         messages = [{"role": "system", "content": _system_prompt(cfg["use_schema"], cfg["script_dir"])}]
         messages += history
         messages.append({"role": "user", "content": user_text})
@@ -516,22 +558,29 @@ def _run_agent(ctx, job, user_text, history):
             }
 
         for _turn in range(MAX_TURNS):
-            body = {"model": cfg["model"], "messages": messages,
-                    "tools": _build_tools(cfg["strict_tools"], cfg["script_dir"]),
-                    "tool_choice": "auto", "temperature": 0.2,
-                    "stream": bool(cfg["stream"]),              # 流式开/关
-                    "enable_thinking": cfg["enable_thinking"]}  # 思考开/关
-            body.update(payload_extra)
+            # 请求体由 provider 构造：OpenAI 兼容带 model+enable_thinking，
+            # Cloudflare 原生把 model 放进 URL、body 不带 model。
+            body = provider.build_body(
+                cfg, messages, _build_tools(cfg["strict_tools"], cfg["script_dir"]),
+                payload_extra, cfg["stream"])
             # 每轮正文单独成段：流式时清空本轮 content 缓冲，思考 reasoning 跨轮累积不清。
             job["content"] = ""
             if cfg["stream"]:
-                msg = _post_chat_stream(ctx, cfg, body, job)
+                msg = _post_chat_stream(ctx, cfg, body, job, provider)
             else:
-                resp = _post_chat(ctx, cfg, body)
+                resp = _post_chat(ctx, cfg, body, provider)
                 if resp.status_code != 200:
-                    job.update(state="error", error="LLM %d: %s" % (resp.status_code, resp.text[:200]))
+                    detail = resp.text[:200]
+                    try:
+                        j = resp.json()
+                        if j.get("errors"):
+                            detail = json.dumps(j["errors"], ensure_ascii=False)[:200]
+                    except Exception:
+                        pass
+                    job.update(state="error", error="LLM %d: %s" % (resp.status_code, detail))
                     return
-                msg = resp.json()["choices"][0]["message"]
+                data = resp.json()
+                msg = provider.normalize_message(provider.choices(data)[0]["message"])
                 # 非流式也把思考文本回填，供前端展示
                 thinking = msg.get("reasoning_content")
                 if thinking:
@@ -548,7 +597,8 @@ def _run_agent(ctx, job, user_text, history):
                 fn = c.get("function", {})
                 name = fn.get("name")
                 try:
-                    args = json.loads(fn.get("arguments") or "{}")
+                    # normalize_message 已解码双重编码；这里用共享解码器再兜一层
+                    args = json.loads(providersmod.decode_args(fn.get("arguments") or "{}"))
                 except Exception:
                     args = {}
                 if name == "read_doc":
@@ -587,12 +637,16 @@ def setup(ctx):
         sid = session_id if session_id in all_sessions else None
         if sid is None:
             sid, session = _session_make(all_sessions)
+            # 立刻落盘：否则 _commit_jobhistory 重新读 kv 时找不到这个 sid，
+            # 标题与历史会被静默丢弃（curSid 失效/外部删会话后就会走到这）。
+            _sessions_save(ctx, all_sessions)
         else:
             session = all_sessions[sid]
         # 首条消息定标题
         history_in = list(session.get("history") or [])
         if not any(isinstance(m, dict) and m.get("role") == "user" for m in history_in):
             session["title"] = _session_title(text)
+            _sessions_save(ctx, all_sessions)
         # 前端可由下拉临时指定模式（chat/work），缺省用设置项默认值
         mode_override = mode or None
         job_id = uuid.uuid4().hex
@@ -637,16 +691,26 @@ def setup(ctx):
     def scripts():
         directory = _script_dir(ctx)
         try:
-            names = [n for n in ctx.vfs.listdir(directory) if n.endswith(".py")]
+            # ctx.vfs.list 返回 [{name, dir, size, mtime}]，不是字符串列表
+            names = [e["name"] for e in ctx.vfs.list(directory)
+                     if isinstance(e, dict) and not e.get("dir")
+                     and str(e.get("name", "")).endswith(".py")]
         except Exception:
             names = []
         return {"ok": True, "scripts": names, "dir": directory}
 
-    # 执行权在用户：前端点「执行」才调，AI 不参与
-    def run(name=""):
+    # 执行权在用户：前端点「执行」才调，AI 不参与。
+    # content 是卡片自带的源码：先落盘再跑，不依赖模型是否调用过 write_file
+    # （工作模式 response_format 强制 JSON 时模型常直接返回代码、不调工具）。
+    def run(name="", content=None):
         if not name or ".." in name or "/" in name:
             return {"ok": False, "error": "bad name"}
         vpath = "%s/%s" % (_script_dir(ctx), name)
+        if content is not None:
+            w = _tool_write_file(ctx, {"name": name, "content": str(content)})
+            if not w.get("ok"):
+                return {"ok": False, "error": w.get("error")}
+            vpath = w["path"]
         try:
             svc = ctx.use("repl.run")
         except Exception as e:

@@ -81,11 +81,14 @@ class BaseProvider:
         """构造 chat 请求体。payload_extra 是 response_format 等扩展字段。"""
         body = {
             "messages": messages,
-            "tools": tools,
-            "tool_choice": "auto",
             "temperature": 0.2,
             "stream": bool(stream),
         }
+        # 内嵌文档模式不带 tools：空数组对部分兼容端点会触发 400，
+        # 干脆整个字段不发，让模型只按 response_format 产出结构化 JSON。
+        if tools:
+            body["tools"] = tools
+            body["tool_choice"] = "auto"
         body.update(payload_extra or {})
         return body
 

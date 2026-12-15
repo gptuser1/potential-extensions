@@ -61,6 +61,9 @@ DEFAULTS = {
     "strict_tools": "true",
     "stream": "true",
     "history_turns": "6",                  # 滑动窗口：保留最近 N 轮完整对话，更早的压成摘要
+    # 文档内嵌模式：把内置文档写进 system，不发 tools，模型直接产出结构化 JSON。
+    # 默认开——小模型（GLM/关思考）在 tools+schema 下会陷入工具循环不出结果。
+    "embed_docs": "true",
     "script_dir": DEFAULT_SCRIPT_DIR,
 }
 
@@ -337,6 +340,8 @@ def _conf(ctx):
         # clamp 到 2~50，防止填 0/负数把上下文清空或填超大省不下 token。
         "history_turns": min(HISTORY_TURNS_MAX, max(
             HISTORY_TURNS_MIN, _norm_pos_int(g("history_turns"), int(DEFAULTS["history_turns"])))),
+        # 文档内嵌模式：开=文档进 system、不发 tools、只出 JSON；关=走原来的工具调用。
+        "embed_docs": str(g("embed_docs") or "true").lower() not in ("0", "false", "no", "off"),
         # 脚本落盘的 vfs 目录；非法值在 _script_dir 里回退默认
         "script_dir": _script_dir(ctx),
     }
@@ -369,6 +374,7 @@ def _public_config(ctx):
         "strict_tools": str(raw.get("strict_tools", DEFAULTS["strict_tools"])),
         "stream": str(raw.get("stream", DEFAULTS["stream"])),
         "history_turns": str(raw.get("history_turns", DEFAULTS["history_turns"])),
+        "embed_docs": str(raw.get("embed_docs", DEFAULTS["embed_docs"])),
         "script_dir": _script_dir(ctx),
         "has_api_key": bool(acc.get("api_key") or raw.get("api_key")),
     }
@@ -380,7 +386,7 @@ def _save_config(ctx, data):
     api_key 属敏感字段：账户里留空表示「不改动」，按 id 沿用旧值，避免回显抹掉已存 key。
     """
     raw = _load_raw(ctx)
-    for k in ("model", "max_tokens", "enable_thinking", "strict_tools", "stream", "history_turns"):
+    for k in ("model", "max_tokens", "enable_thinking", "strict_tools", "stream", "history_turns", "embed_docs"):
         if data.get(k) is not None:
             raw[k] = str(data[k])
     if data.get("script_dir") is not None:
@@ -590,20 +596,31 @@ def _build_tools(strict, script_dir=DEFAULT_SCRIPT_DIR):
     ]
 
 
-def _system_prompt(script_dir=DEFAULT_SCRIPT_DIR):
+def _embedded_docs(script_dir=DEFAULT_SCRIPT_DIR):
+    """读全部内置文档全文（约 5KB），拼进 system。内嵌模式下替代 read_doc。
+
+    文档本来就小，一次给全比让模型反复调工具读分页更省 token，也根治小模型
+    在 tools+schema 下只调工具不出结果的问题。读取失败的文件跳过，不让单个
+    坏文件拖垮整个 system prompt。
+    """
+    parts = []
+    for name in ("INDEX.md", "repl-env.md", "services.md"):
+        try:
+            with open(os.path.join(DOC_DIR, name), "r", encoding="utf-8") as f:
+                text = f.read()
+        except Exception:
+            continue
+        parts.append("===== %s =====\n%s" % (name, _rewrite_doc(text, script_dir)))
+    return "\n\n".join(parts)
+
+
+def _system_prompt(script_dir=DEFAULT_SCRIPT_DIR, embed_docs=False):
     try:
         with open(os.path.join(DOC_DIR, "INDEX.md"), "r", encoding="utf-8") as f:
             index = f.read()
     except Exception:
         index = "(INDEX 缺失)"
     index = _rewrite_doc(index, script_dir)
-    common = (
-        "1. 需要环境/用法信息时先调 read_doc 查文档，别凭记忆写。\n"
-        "2. 用 write_file 把脚本写到 %s/，命名贴合需求。\n"
-        "3. 你【不能】执行脚本。写完脚本后告诉用户：脚本已生成，"
-        "请在扩展页查看并点击「执行」。\n"
-        "4. 脚本要自包含：matplotlib 用 Agg 后端，产物 savefig 到 %s/。\n"
-    ) % (script_dir, script_dir)
     # 统一结构化出口：最终响应是符合 response_format 的 JSON，不写自由文本、不裹代码块。
     head = (
         "你是 Potential 上的 AI 助手。你通过生成 Python 脚本帮用户完成任务。\n"
@@ -611,6 +628,25 @@ def _system_prompt(script_dir=DEFAULT_SCRIPT_DIR):
         "scripts 数组放生成的脚本（每项含 name、content）；无需脚本时 scripts 为空数组。\n"
         "不要把脚本塞进 message，也不要用代码块包裹。\n"
     )
+    if embed_docs:
+        # 内嵌模式：文档已随 system 给出，规则只留产出要求；没有工具可循环。
+        common = (
+            "1. 下方「内置文档」已给出执行环境与跨扩展服务契约，写脚本直接参考，不要臆测。\n"
+            "2. 脚本以 scripts 数组随最终 JSON 一起返回（每项 name/content），由前端落盘到 %s/。\n"
+            "3. 你【不能】执行脚本。交付脚本后告诉用户：脚本已生成，"
+            "请在扩展页查看并点击「执行」。\n"
+            "4. 脚本要自包含：matplotlib 用 Agg 后端，产物 savefig 到 %s/。\n"
+        ) % (script_dir, script_dir)
+        return (head + "规则：\n" + common
+                + "\n# 内置文档（已完整提供，无需再读取）\n" + _embedded_docs(script_dir))
+    # 工具模式（旧行为）：靠 read_doc 按需读文档。
+    common = (
+        "1. 需要环境/用法信息时先调 read_doc 查文档，别凭记忆写。\n"
+        "2. 用 write_file 把脚本写到 %s/，命名贴合需求。\n"
+        "3. 你【不能】执行脚本。写完脚本后告诉用户：脚本已生成，"
+        "请在扩展页查看并点击「执行」。\n"
+        "4. 脚本要自包含：matplotlib 用 Agg 后端，产物 savefig 到 %s/。\n"
+    ) % (script_dir, script_dir)
     return head + "规则：\n" + common + "\n# 文档索引\n" + index
 
 
@@ -770,7 +806,9 @@ def _run_agent(ctx, job, user_text, history):
             job.update(state="error", error="未配置 API Key，请到设置页填写")
             return
         provider = providersmod.get_provider(cfg["provider"])
-        messages = [{"role": "system", "content": _system_prompt(cfg["script_dir"])}]
+        embed = cfg["embed_docs"]
+        messages = [{"role": "system",
+                     "content": _system_prompt(cfg["script_dir"], embed_docs=embed)}]
         # 滑动窗口：只带最近 N 轮完整对话，更早的压成摘要（零 token 成本）。
         # 传进来的 history 已在上一轮存盘时经 _compact_history 瘦身，这里再按轮裁剪。
         messages += _window_history(history, cfg["history_turns"])
@@ -778,8 +816,8 @@ def _run_agent(ctx, job, user_text, history):
         job["steps"] = []              # 逐轮过程轨迹：让前端能看到每轮在做什么
         recent_signatures = []         # 最近几轮工具调用签名，用于识别原地打转
 
-        # 最终响应强制结构化契约。每一轮都带上不影响——
-        # 中间轮模型在调 tool，不会产出 content；只在收尾轮按 schema 出 JSON。
+        # 最终响应强制结构化契约。内嵌模式没有工具，模型直接按 schema 出 JSON；
+        # 工具模式下中间轮在调 tool 不产正文，只在收尾轮出 JSON，每轮带上无妨。
         payload_extra = {
             "response_format": {
                 "type": "json_schema",
@@ -792,9 +830,10 @@ def _run_agent(ctx, job, user_text, history):
         for _turn in range(MAX_TURNS):
             # 请求体由 provider 构造：OpenAI 兼容带 model+enable_thinking，
             # Cloudflare 原生把 model 放进 URL、body 不带 model。
-            body = provider.build_body(
-                cfg, messages, _build_tools(cfg["strict_tools"], cfg["script_dir"]),
-                payload_extra, cfg["stream"])
+            # 内嵌模式不发工具：空列表让 provider 省掉 tools/tool_choice 字段，
+            # 模型无法陷入工具循环，只能直接产出结构化 JSON。
+            tools = [] if embed else _build_tools(cfg["strict_tools"], cfg["script_dir"])
+            body = provider.build_body(cfg, messages, tools, payload_extra, cfg["stream"])
             # 每轮正文单独成段：流式时清空本轮 content 缓冲，思考 reasoning 跨轮累积不清。
             job["content"] = ""
             thought_before = job.get("reasoning", "")   # 本轮新增思考增量

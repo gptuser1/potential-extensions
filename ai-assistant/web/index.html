@@ -157,6 +157,11 @@
     <input id="cfg_max_tokens" placeholder="4096" spellcheck="false">
     <label>历史窗口轮数（更早的对话压成摘要，2~50）</label>
     <input id="cfg_history_turns" type="number" min="2" max="50" placeholder="6" spellcheck="false">
+    <label>文档内嵌模式（推荐：文档随提示词给出，不调工具、直接出结果）</label>
+    <select id="cfg_embed_docs">
+      <option value="true">开启（省额度，适合 GLM 等小模型）</option>
+      <option value="false">关闭（走工具调用，适合强推理模型）</option>
+    </select>
     <label>开启思考</label>
     <select id="cfg_enable_thinking">
       <option value="false">关闭</option>
@@ -744,6 +749,7 @@ async function openSettings(){
   document.getElementById('acctForm').style.display = 'none';
   setVal('cfg_max_tokens', cfg.max_tokens || '4096');
   setVal('cfg_history_turns', cfg.history_turns || '6');
+  setVal('cfg_embed_docs', String(cfg.embed_docs === undefined ? 'true' : cfg.embed_docs));
   setVal('cfg_enable_thinking', String(cfg.enable_thinking || 'false'));
   setVal('cfg_strict_tools', String(cfg.strict_tools || 'true'));
   setVal('cfg_stream', String(cfg.stream === undefined ? 'true' : cfg.stream));
@@ -778,6 +784,7 @@ document.getElementById('save').onclick = async ()=>{
     model: document.getElementById('cfg_model').value.trim(),
     max_tokens: document.getElementById('cfg_max_tokens').value.trim(),
     history_turns: document.getElementById('cfg_history_turns').value.trim(),
+    embed_docs: document.getElementById('cfg_embed_docs').value,
     enable_thinking: document.getElementById('cfg_enable_thinking').value,
     strict_tools: document.getElementById('cfg_strict_tools').value,
     stream: document.getElementById('cfg_stream').value,

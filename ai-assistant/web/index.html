@@ -48,9 +48,12 @@
   #gear{background:var(--card);color:var(--fg);border:1px solid #333;border-radius:10px;width:40px;height:40px;flex-shrink:0;font-size:16px;display:flex;align-items:center;justify-content:center}
   .hint{color:var(--mut);font-size:12px}
   /* 设置面板 */
-  #mask{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;align-items:flex-end;z-index:9}
+  /* 模态框：居中显示、四角圆角、限宽，带遮罩。 */
+  #mask{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;padding:16px;z-index:9}
   #mask.show{display:flex}
-  #panel{background:var(--card);width:100%;border-radius:16px 16px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom))}
+  /* 面板限高 + 内部滚动：键盘弹出时由 JS 把 mask 高度压到 visualViewport，
+     面板 max-height:100% 随之收缩，输入焦点可滚入视野。 */
+  #panel{background:var(--card);width:min(100%,420px);max-height:100%;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;border:1px solid #2a2a38;border-radius:16px;padding:18px 16px;box-shadow:0 12px 40px rgba(0,0,0,.5)}
   #panel h3{margin:0 0 12px;font-size:15px}
   #panel label{display:block;font-size:12px;color:var(--mut);margin:10px 0 4px}
   #panel input,#panel select{width:100%;background:var(--bg);color:var(--fg);border:1px solid #333;border-radius:8px;padding:8px}
@@ -152,6 +155,8 @@
     <input id="cfg_model" type="hidden">
     <label>最大生成 Token</label>
     <input id="cfg_max_tokens" placeholder="4096" spellcheck="false">
+    <label>历史窗口轮数（更早的对话压成摘要，2~50）</label>
+    <input id="cfg_history_turns" type="number" min="2" max="50" placeholder="6" spellcheck="false">
     <label>开启思考</label>
     <select id="cfg_enable_thinking">
       <option value="false">关闭</option>
@@ -511,6 +516,35 @@ const mask = document.getElementById('mask');
 const tip = document.getElementById('tip');
 function setVal(id, v){ if (v !== undefined && v !== null) document.getElementById(id).value = v; }
 
+// 键盘弹出时把设置面板压进可视区：Android WebView 里 innerHeight 不随键盘变，
+// 只有 visualViewport 会缩小并给出偏移。把 mask 限制到可视区，panel 的
+// max-height:100% 随之收缩，顶部就不会被键盘顶出屏幕。
+const panelEl = document.getElementById('panel');
+function syncViewport(){
+  if (!mask.classList.contains('show')) return;
+  const vv = window.visualViewport;
+  if (vv){
+    mask.style.top = (vv.offsetTop || 0) + 'px';
+    mask.style.height = vv.height + 'px';
+  } else {
+    mask.style.top = '0px';
+    mask.style.height = window.innerHeight + 'px';
+  }
+}
+if (window.visualViewport){
+  window.visualViewport.addEventListener('resize', syncViewport);
+  window.visualViewport.addEventListener('scroll', syncViewport);
+}
+window.addEventListener('resize', syncViewport);
+// 输入焦点滚入面板可见区：键盘弹出后确保正在填的框不被遮挡。
+panelEl.addEventListener('focusin', e=>{
+  if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')){
+    syncViewport();
+    setTimeout(()=>{ try { e.target.scrollIntoView({block:'center', behavior:'smooth'}); } catch(_){} }, 80);
+  }
+});
+function resetViewport(){ mask.style.top = ''; mask.style.height = ''; }
+
 // 供应商 / 模型联动：内置模型走下拉，「自定义…」时显示手输框。
 let allProviders = [];  // 从 config 回显： [{key,label,models:[{id,label}]}]
 const CUSTOM = '__custom__';
@@ -709,6 +743,7 @@ async function openSettings(){
   renderModelSelect(activeProvider());  // 模型下拉按主用账户供应商联动
   document.getElementById('acctForm').style.display = 'none';
   setVal('cfg_max_tokens', cfg.max_tokens || '4096');
+  setVal('cfg_history_turns', cfg.history_turns || '6');
   setVal('cfg_enable_thinking', String(cfg.enable_thinking || 'false'));
   setVal('cfg_strict_tools', String(cfg.strict_tools || 'true'));
   setVal('cfg_stream', String(cfg.stream === undefined ? 'true' : cfg.stream));
@@ -718,8 +753,9 @@ async function openSettings(){
   tip.style.display = accounts.length ? 'none' : 'block';
   tip.textContent = accounts.length ? '' : '⚠ 还没有账户，请点「新增账户」填写 Token / Key，否则请求会失败。';
   mask.classList.add('show');
+  syncViewport();
 }
-function closeSettings(){ mask.classList.remove('show'); }
+function closeSettings(){ mask.classList.remove('show'); resetViewport(); }
 
 document.getElementById('gear').onclick = openSettings;
 document.getElementById('cancel').onclick = closeSettings;
@@ -741,6 +777,7 @@ document.getElementById('save').onclick = async ()=>{
     active_account: activeAccount,
     model: document.getElementById('cfg_model').value.trim(),
     max_tokens: document.getElementById('cfg_max_tokens').value.trim(),
+    history_turns: document.getElementById('cfg_history_turns').value.trim(),
     enable_thinking: document.getElementById('cfg_enable_thinking').value,
     strict_tools: document.getElementById('cfg_strict_tools').value,
     stream: document.getElementById('cfg_stream').value,

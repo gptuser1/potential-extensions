@@ -60,8 +60,13 @@ DEFAULTS = {
     "enable_thinking": "false",
     "strict_tools": "true",
     "stream": "true",
+    "history_turns": "6",                  # 滑动窗口：保留最近 N 轮完整对话，更早的压成摘要
     "script_dir": DEFAULT_SCRIPT_DIR,
 }
+
+# 历史窗口的轮数边界：太小会丢上下文，太大省不下 token
+HISTORY_TURNS_MIN = 2
+HISTORY_TURNS_MAX = 50
 
 
 def _log(ctx, msg):
@@ -136,6 +141,76 @@ def _compact_history(messages):
         else:
             out.append(m)
     return out
+
+
+def _history_turns(history):
+    """把 history 按 user 消息切成轮：每轮 = 一个 user + 其后所有 assistant/tool，
+    直到下一个 user。返回轮列表（每轮是消息 dict 的列表）。"""
+    turns = []
+    current = []
+    for m in history:
+        if not isinstance(m, dict):
+            continue
+        if m.get("role") == "user" and current:
+            turns.append(current)
+            current = [m]
+        else:
+            current.append(m)
+    if current:
+        turns.append(current)
+    return turns
+
+
+def _turn_brief(turn):
+    """把一轮压成一行摘要文本（纯字符串拼接，不调用大模型，零 token 成本）。"""
+    q = ""
+    answer = ""
+    scripts = []
+    for m in turn:
+        role = m.get("role")
+        if role == "user" and not q:
+            q = _brief(m.get("content") or "", 80)
+        elif role == "assistant":
+            content = m.get("content") or ""
+            # 助手的规范响应是 {"message":..., "scripts":[...]}，尽量取 message 与脚本名
+            try:
+                obj = json.loads(content)
+                if isinstance(obj, dict):
+                    answer = _brief(obj.get("message") or "", 80)
+                    for s in (obj.get("scripts") or []):
+                        if isinstance(s, dict) and s.get("name"):
+                            scripts.append(str(s["name"]))
+            except Exception:
+                answer = _brief(content, 80)
+    parts = ["用户：%s" % (q or "(空)")]
+    if answer:
+        parts.append("助手：%s" % answer)
+    if scripts:
+        parts.append("脚本：%s" % ", ".join(scripts[:6]))
+    return "；".join(parts)
+
+
+def _window_history(history, keep):
+    """滑动窗口：只带最近 keep 轮完整对话，更早的压成一条摘要消息。
+
+    与第一层正交：第一层 _compact_history 在存盘时去掉文档原文；本函数在
+    拼 messages 时按轮裁剪，两者都不额外调用大模型，纯规则处理。存盘的
+    session history 仍是完整的（经第一层瘦身），不影响前端回放历史。
+
+    摘要用一条 user 消息承载并明确标注"非当前提问"，避免模型误当成新指令。
+    """
+    turns = _history_turns(history)
+    if not turns or len(turns) <= keep:
+        return history
+    old = turns[:-keep]
+    recent = turns[-keep:]
+    lines = [_turn_brief(t) for t in old]
+    summary = ("[以下是此前 %d 轮对话的摘要，仅供了解上下文，不是当前提问]\n" % len(old)
+               + "\n".join("%d. %s" % (i + 1, line) for i, line in enumerate(lines)))
+    result = [{"role": "user", "content": summary}]
+    for turn in recent:
+        result.extend(turn)
+    return result
 
 
 # ---------------------------------------------------------------- 配置
@@ -258,6 +333,10 @@ def _conf(ctx):
                         not in ("0", "false", "no", "off"),
         # 流式输出：开=逐 chunk 渲染思考/正文；关=等非流式完整响应。
         "stream": str(g("stream") or "true").lower() not in ("0", "false", "no", "off"),
+        # 历史窗口轮数：拼 messages 时只带最近 N 轮完整对话，更早的压成摘要。
+        # clamp 到 2~50，防止填 0/负数把上下文清空或填超大省不下 token。
+        "history_turns": min(HISTORY_TURNS_MAX, max(
+            HISTORY_TURNS_MIN, _norm_pos_int(g("history_turns"), int(DEFAULTS["history_turns"])))),
         # 脚本落盘的 vfs 目录；非法值在 _script_dir 里回退默认
         "script_dir": _script_dir(ctx),
     }
@@ -289,6 +368,7 @@ def _public_config(ctx):
         "enable_thinking": str(raw.get("enable_thinking", DEFAULTS["enable_thinking"])),
         "strict_tools": str(raw.get("strict_tools", DEFAULTS["strict_tools"])),
         "stream": str(raw.get("stream", DEFAULTS["stream"])),
+        "history_turns": str(raw.get("history_turns", DEFAULTS["history_turns"])),
         "script_dir": _script_dir(ctx),
         "has_api_key": bool(acc.get("api_key") or raw.get("api_key")),
     }
@@ -300,7 +380,7 @@ def _save_config(ctx, data):
     api_key 属敏感字段：账户里留空表示「不改动」，按 id 沿用旧值，避免回显抹掉已存 key。
     """
     raw = _load_raw(ctx)
-    for k in ("model", "max_tokens", "enable_thinking", "strict_tools", "stream"):
+    for k in ("model", "max_tokens", "enable_thinking", "strict_tools", "stream", "history_turns"):
         if data.get(k) is not None:
             raw[k] = str(data[k])
     if data.get("script_dir") is not None:
@@ -691,7 +771,9 @@ def _run_agent(ctx, job, user_text, history):
             return
         provider = providersmod.get_provider(cfg["provider"])
         messages = [{"role": "system", "content": _system_prompt(cfg["script_dir"])}]
-        messages += history
+        # 滑动窗口：只带最近 N 轮完整对话，更早的压成摘要（零 token 成本）。
+        # 传进来的 history 已在上一轮存盘时经 _compact_history 瘦身，这里再按轮裁剪。
+        messages += _window_history(history, cfg["history_turns"])
         messages.append({"role": "user", "content": user_text})
         job["steps"] = []              # 逐轮过程轨迹：让前端能看到每轮在做什么
         recent_signatures = []         # 最近几轮工具调用签名，用于识别原地打转

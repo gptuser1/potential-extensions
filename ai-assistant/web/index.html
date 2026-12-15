@@ -21,6 +21,20 @@
   .think summary::before{content:'▸ ';}
   .think[open] summary::before{content:'▾ ';}
   .think .think-body{font-size:12px;color:#8a8aa0;white-space:pre-wrap;margin-top:4px;max-height:220px;overflow:auto}
+  /* 执行过程：逐轮显示模型动作与工具调用，默认展开，流式时实时增长 */
+  .steps{margin:4px 0 8px;border-left:2px solid #3a4a5f;padding:4px 0 4px 10px}
+  .steps summary{cursor:pointer;font-size:11px;color:var(--mut);list-style:none}
+  .steps summary::-webkit-details-marker{display:none}
+  .steps summary::before{content:'▸ ';}
+  .steps[open] summary::before{content:'▾ ';}
+  .steps .steps-body{font-size:11.5px;color:#9aa0b0;margin-top:4px;max-height:320px;overflow:auto}
+  .step{padding:5px 0;border-top:1px dashed #2c2c3c}
+  .step:first-child{border-top:0}
+  .step .st-head{color:var(--mut);font-weight:600}
+  .step .st-line{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:2px}
+  .step .st-tool{color:#7fb0e0}
+  .step .st-res{color:#8a8aa0}
+  .step .st-note{color:#e0a860}
   .body-text{white-space:pre-wrap}
   .usage{font:11px/1.4 monospace;color:var(--mut);margin-top:6px;white-space:pre-wrap;border-top:1px dashed #333;padding-top:4px}
   .script{background:#0e0e14;border:1px solid #333;border-radius:10px;padding:10px;margin:8px 0}
@@ -265,13 +279,56 @@ function assistantBubble(){
   const sum = document.createElement('summary'); sum.textContent = '思考过程';
   const thinkBody = document.createElement('div'); thinkBody.className = 'think-body';
   think.appendChild(sum); think.appendChild(thinkBody);
+  const steps = document.createElement('details');
+  steps.className = 'steps'; steps.style.display = 'none'; steps.open = true;
+  const stepsSum = document.createElement('summary'); stepsSum.textContent = '执行过程';
+  const stepsBody = document.createElement('div'); stepsBody.className = 'steps-body';
+  steps.appendChild(stepsSum); steps.appendChild(stepsBody);
   const body = document.createElement('div'); body.className = 'body-text';
   body.innerHTML = '<span class="hint">思考中…</span>';
   const usage = document.createElement('div'); usage.className = 'usage'; usage.style.display = 'none';
-  root.appendChild(role); root.appendChild(think); root.appendChild(body); root.appendChild(usage);
+  root.appendChild(role); root.appendChild(think); root.appendChild(steps); root.appendChild(body); root.appendChild(usage);
   log.appendChild(root);
   scrollBottom();
-  return {root, think, thinkBody, body, usage};
+  return {root, think, thinkBody, steps, stepsBody, body, usage};
+}
+
+// 把逐轮过程轨迹渲染成可读的步骤列表；无数据则不显示。
+// 每轮：模型正文/思考摘要 + 工具调用(name/args/result) + 终止说明。
+function showSteps(ui, steps){
+  if (!steps || !steps.length){ if (ui) ui.steps.style.display='none'; return; }
+  const box = ui.stepsBody;
+  box.innerHTML = '';
+  steps.forEach(function(s){
+    const row = document.createElement('div'); row.className = 'step';
+    const head = document.createElement('div');
+    head.className = 'st-head';
+    head.textContent = '第 ' + (s.turn||'?') + ' 轮';
+    row.appendChild(head);
+    if (s.thinking){
+      const l = document.createElement('div'); l.className = 'st-line';
+      l.textContent = '思考：' + s.thinking; row.appendChild(l);
+    }
+    if (s.text){
+      const l = document.createElement('div'); l.className = 'st-line';
+      l.textContent = '回复：' + s.text; row.appendChild(l);
+    }
+    (s.tools||[]).forEach(function(t){
+      const l = document.createElement('div'); l.className = 'st-line';
+      l.textContent = '调用 ' + (t.name||'?') + '(' + (t.args||'') + ')';
+      l.style.color = '#7fb0e0'; row.appendChild(l);
+      if (t.result){
+        const r = document.createElement('div'); r.className = 'st-line st-res';
+        r.textContent = '  → ' + t.result; row.appendChild(r);
+      }
+    });
+    if (s.note){
+      const l = document.createElement('div'); l.className = 'st-line st-note';
+      l.textContent = s.note; row.appendChild(l);
+    }
+    box.appendChild(row);
+  });
+  ui.steps.style.display = '';
 }
 
 // 把每轮用量渲染成一行：逐轮列出 + 合计；无数据则不显示
@@ -319,6 +376,7 @@ async function send(){
         ui.body.innerHTML = '<span class="hint">思考中… ' + sec + 's</span>';
       }
       showUsage(ui.usage, p.usage, p.usage_rounds);  // 逐轮刷新用量
+      showSteps(ui, p.steps);  // 逐轮刷新执行过程
       scrollBottom();  // 增量增长时始终跟到最新
       return;
     }
@@ -333,6 +391,7 @@ async function send(){
     if (p.state === 'error'){
       ui.body.innerHTML = '<span class="err">'+p.error+'</span>';
       showUsage(ui.usage, p.usage, p.usage_rounds);
+      showSteps(ui, p.steps);  // 出错时也要能看到每轮做了什么
       return;
     }
     const r = renderReply(p.reply||'');
@@ -340,6 +399,7 @@ async function send(){
     ui.body.innerHTML = message.replace(/</g,'&lt;') || '<span class="hint">(无文本)</span>';
     cards.forEach(c=> log.appendChild(c));
     showUsage(ui.usage, p.usage, p.usage_rounds);  // 用量定稿
+    showSteps(ui, p.steps);  // 过程定稿
     scrollBottom();
     // 会话标题/时间变了，刷新历史抽屉和顶栏标题
     if (started.session_id) curSid = started.session_id;

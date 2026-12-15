@@ -84,6 +84,19 @@ def _add_usage(job, u):
     job["usage"] = acc
 
 
+def _brief(value, limit=300):
+    """把任意值压成一行短文本，给前端过程轨迹展示用；不进 history。"""
+    try:
+        if isinstance(value, str):
+            s = value
+        else:
+            s = json.dumps(value, ensure_ascii=False)
+    except Exception:
+        s = repr(value)
+    s = " ".join(s.split())
+    return s[:limit] + ("…" if len(s) > limit else "")
+
+
 # ---------------------------------------------------------------- 配置
 def _load_raw(ctx):
     """从 ctx.kv 读用户配置（dict）；缺失/异常一律回空 dict，由 _conf 补默认值。"""
@@ -639,6 +652,8 @@ def _run_agent(ctx, job, user_text, history):
         messages = [{"role": "system", "content": _system_prompt(cfg["script_dir"])}]
         messages += history
         messages.append({"role": "user", "content": user_text})
+        job["steps"] = []              # 逐轮过程轨迹：让前端能看到每轮在做什么
+        recent_signatures = []         # 最近几轮工具调用签名，用于识别原地打转
 
         # 最终响应强制结构化契约。每一轮都带上不影响——
         # 中间轮模型在调 tool，不会产出 content；只在收尾轮按 schema 出 JSON。
@@ -659,6 +674,7 @@ def _run_agent(ctx, job, user_text, history):
                 payload_extra, cfg["stream"])
             # 每轮正文单独成段：流式时清空本轮 content 缓冲，思考 reasoning 跨轮累积不清。
             job["content"] = ""
+            thought_before = job.get("reasoning", "")   # 本轮新增思考增量
             if cfg["stream"]:
                 msg = _post_chat_stream(ctx, cfg, body, job, provider)
             else:
@@ -683,10 +699,34 @@ def _run_agent(ctx, job, user_text, history):
                 job["content"] = msg.get("content") or ""
             messages.append(msg)
             calls = msg.get("tool_calls") or []
+
+            # 过程轨迹：本轮模型说了什么 / 想了什么 / 要调什么工具。
+            # tools 的 result 在下面逐条执行后回填，前端轮询能实时看到进展。
+            step = {
+                "turn": len(job["steps"]) + 1,
+                "text": _brief(msg.get("content") or ""),
+                "thinking": _brief(job.get("reasoning", "")[len(thought_before):]),
+                "tools": [],
+            }
+            job["steps"].append(step)
+
             if not calls:
                 job.update(state="done", reply=msg.get("content") or "",
                            history=messages[1:])  # 去掉 system，存起来做多轮
                 return
+
+            # 原地打转检测：连续多轮发出完全相同的工具调用（同一批 name+args）
+            # 就是在空转烧钱，提前停掉并让用户看到"模型卡住了"，而不是耗满 MAX_TURNS。
+            signature = _brief([(c.get("function") or {}).get("name", "")
+                                + ":" + _brief((c.get("function") or {}).get("arguments") or "", 500)
+                                for c in calls], 1200)
+            recent_signatures.append(signature)
+            if len(recent_signatures) >= 3 and len(set(recent_signatures[-3:])) == 1:
+                step["note"] = "检测到连续 3 轮工具调用完全相同，已提前终止以免继续消耗额度"
+                job.update(state="error", error=step["note"],
+                           history=messages[1:])
+                return
+
             for c in calls:
                 fn = c.get("function", {})
                 name = fn.get("name")
@@ -701,12 +741,18 @@ def _run_agent(ctx, job, user_text, history):
                     result = _tool_write_file(ctx, args)
                 else:
                     result = {"ok": False, "error": "unknown tool: %s" % name}
+                step["tools"].append({
+                    "name": name or "(空)",
+                    "args": _brief(args),
+                    "result": _brief(result),
+                })
                 messages.append({
                     "role": "tool",
                     "tool_call_id": c.get("id"),
                     "content": json.dumps(result, ensure_ascii=False),
                 })
-        job.update(state="error", error="超过最大轮数，已终止")
+        step["note"] = "达到最大轮数（%d）仍未给出最终回复，已终止" % MAX_TURNS
+        job.update(state="error", error=step["note"], history=messages[1:])
     except Exception as e:
         _log(ctx, "agent error: %s" % e)
         job.update(state="error", error=str(e))
@@ -774,18 +820,21 @@ def setup(ctx):
                     "reasoning": job.get("reasoning", ""),
                     "usage": job.get("usage", {}),
                     "usage_rounds": job.get("usage_rounds", []),
+                    "steps": job.get("steps", []),
                     "session_id": job.get("session_id")}
         if job.get("state") == "error":
             return {"ok": True, "state": "error", "error": job.get("error", ""),
                     "reasoning": job.get("reasoning", ""),
                     "usage": job.get("usage", {}),
-                    "usage_rounds": job.get("usage_rounds", [])}
+                    "usage_rounds": job.get("usage_rounds", []),
+                    "steps": job.get("steps", [])}
         # running：带上本轮已累积的正文与思考，前端逐字增量渲染
         return {"ok": True, "state": "running",
                 "content": job.get("content", ""),
                 "reasoning": job.get("reasoning", ""),
                 "usage": job.get("usage", {}),
-                "usage_rounds": job.get("usage_rounds", [])}
+                "usage_rounds": job.get("usage_rounds", []),
+                "steps": job.get("steps", [])}
 
     def scripts():
         directory = _script_dir(ctx)

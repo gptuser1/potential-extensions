@@ -214,7 +214,7 @@ function renderStore(d){
       <span>WebView ${fmt(parts.webview)}</span>
       <span>其它 ${fmt((parts.filesOther || 0) + (parts.pkgMeta || 0) + (parts.system || 0) + (parts.externalOther || 0))}</span>
     </div>
-    <div class="sh"><span>扩展</span><em>危险操作需二次确认</em></div>
+    <div class="sh"><span>扩展</span></div>
     ${rows}
     <div class="sh"><span>可清理</span><em>${clean.length ? '' : '暂无'}</em></div>
     ${clean.join('')}
@@ -222,9 +222,6 @@ function renderStore(d){
     ${keep.length ? keep.join('') : '<div class="snote">暂无。</div>'}
     <div class="sh"><span>位置</span></div>
     <div class="snote"><code>${paths}</code></div>
-    <div class="snote">清数据会删除 kv.json、data.sqlite3、files/ 与 cache/，保留代码；
-      清缓存只删 cache/；删除扩展默认保留数据，可在「残留数据」中彻底清除。
-      运行时包的 site/ 不在清理范围，卸载对应包后才会释放。</div>
   `;
 }
 

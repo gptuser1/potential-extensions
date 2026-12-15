@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "Potential 扩展仓库",
-  "updated": "2026-12-12",
+  "updated": "2026-12-15",
   "extensions": [
     {
       "id": "example-remote-demo",
@@ -428,7 +428,7 @@
     {
       "id": "core-repo",
       "name": "扩展仓库",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "description": "内核级扩展：远端仓库配置、清单浏览与扩展安装",
       "color": "#4C8DFF",
       "permissions": [
@@ -445,7 +445,7 @@
     {
       "id": "core-backup",
       "name": "备份与恢复",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "description": "内核级扩展：全量备份、整份恢复与换机迁移",
       "color": "#4C8DFF",
       "permissions": [],
@@ -459,7 +459,7 @@
     {
       "id": "core-pkg",
       "name": "运行时包",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "description": "内核级扩展：运行时 Python 包安装、移除、诊断与下载源管理",
       "color": "#4C8DFF",
       "permissions": [],
@@ -473,7 +473,7 @@
     {
       "id": "core-storage",
       "name": "存储",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "description": "内核级扩展：磁盘占用统计与缓存、残留数据清理",
       "color": "#4C8DFF",
       "permissions": [],

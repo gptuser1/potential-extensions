@@ -102,17 +102,12 @@ function render(){
           value="${esc(cfg.mirror)}" placeholder="选择「自定义镜像」时填写">
       </div>
     </div>
-    <div class="snote">
-      自动：直连 GitHub → jsDelivr → 内置镜像；自定义镜像需在左侧选择「自定义镜像」。镜像可能有缓存延迟。
-    </div>
+    <div class="snote">自动：直连 GitHub → jsDelivr → 内置镜像；镜像可能有缓存延迟。</div>
     <div class="sacts" style="margin:12px 0 10px">
       <button onclick="saveCfg(this)" ${busy ? 'disabled' : ''}>保存并刷新</button>
       <button class="ghost" onclick="refresh(this)" ${busy ? 'disabled' : ''}>刷新清单</button>
     </div>
     <div class="snote" id="rpMsg">${jobTxt}</div>
-    <div class="rpwarn" style="margin-top:12px">
-      扩展会以当前 App 权限在本机执行 Python 代码，请只获取可信仓库。
-    </div>
   `;
 
   if(idx && idx.extensions){

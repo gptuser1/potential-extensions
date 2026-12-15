@@ -1,7 +1,7 @@
 {
   "id": "core-storage",
   "name": "存储",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "entry": "main",
   "type": "core",
   "description": "内核级扩展：磁盘占用统计与缓存、残留数据清理",

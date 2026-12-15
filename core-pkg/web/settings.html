@@ -203,8 +203,6 @@ function renderMgPkgs(st, cat, diag){
       <div class="smeta">${diagLine}</div>
       ${diag.pip_error ? '<div class="snote" style="color:var(--err)">' + esc(diag.pip_error) + '</div>' : ''}
       ${diag.native_tag && diag.native_tag.length ? '<div class="smeta">tag: ' + esc(diag.native_tag.join(', ')) + '</div>' : ''}
-      <div class="snote">真机首次使用请点「重新自检」，确认 pip 在本机可用。
-        这一步是整个功能能否运行的关键。</div>
       <div class="sacts"><button class="ghost" onclick="pkgDiagnose(this)">重新自检</button></div>
     </div>
     ${pkgMirrorHtml()}
@@ -212,8 +210,7 @@ function renderMgPkgs(st, cat, diag){
       <div class="shd"><b>安装包</b><span>包名[==版本]</span></div>
       <input class="mntin" id="pkgSpec" maxlength="200" placeholder="例如 numpy==1.26.2"
         autocapitalize="off" autocomplete="off" spellcheck="false">
-      <div class="snote">只读 wheel，不编译；装完需重启内核。内置基线库
-        （requests / pillow）不会被覆盖。</div>
+      <div class="snote">只读 wheel，不编译；装完需重启内核。</div>
       <div class="sacts"><button class="primary" ${busy ? 'disabled' : ''}
         onclick="pkgAdd(this)">${busy ? '安装中…' : '＋ 添加并安装'}</button></div>
     </div>
@@ -246,8 +243,7 @@ function renderMgPkgs(st, cat, diag){
         onclick="confirmAct(this,'确认清空',() => pkgReset(this))"
         ${busy ? 'disabled' : ''}>清空运行时包</button>
     </div>
-    <div class="snote" style="margin-top:14px">带 C 扩展的包需预加载 .so，兼容性以真机自检为准；
-      不同扩展共享同一套版本。Chaquopy / Py Extra 是 Android wheel 专有源，固定保留。</div>`;
+`;
   pkgSearch(PKG_SEARCH);
   const logBody = $('#pkgLogBody');
   if(logBody) logBody.scrollTop = logBody.scrollHeight;
@@ -280,8 +276,7 @@ function pkgMirrorHtml(){
       <input class="field" id="pkgGhCustom" spellcheck="false" autocapitalize="off"
         value="${esc(ghCustom)}" placeholder="自定义代理，可含 {url} 占位符"
         style="${ghCustom ? '' : 'display:none'}">
-      <div class="snote">索引决定包从哪下载；代理只加速 GitHub 上的 wheel，可留「直连」。
-        内置预设已按国内可用性排序；不确定的先用预设。</div>
+      <div class="snote">索引决定下载源；代理只加速 GitHub 上的 wheel。</div>
       <div class="sacts"><button class="ghost" onclick="pkgMirrorSave(this)">保存下载源</button></div>
     </div>`;
 }

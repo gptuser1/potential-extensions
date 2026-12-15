@@ -15,7 +15,7 @@ OpenAI 兼容端点，想用就把 provider 选 openai、base_url 填 .../ai/v1�
 
 依赖内核能力：ctx.http(net)/ctx.storage(vfs)/ctx.service(use repl.run)/ctx.route/ctx.kv
 （HTTP 实际走 requests，内核把网络能力暴露在 ctx.http）。
-配置（provider/base_url/cf_account_id/api_key/model/max_tokens/mode/stream/
+配置（provider/base_url/cf_account_id/api_key/model/max_tokens/stream/
 script_dir/...）不存在伪造的 manifest settings 里，而是由用户在扩展网页的设置
 面板填写，经 config 路由落进 ctx.kv（本扩展私有），_conf 统一从 ctx.kv 读。
 api_key 与 account_id 只由用户输入、只落私有 kv，不写进代码或清单。
@@ -55,7 +55,6 @@ DEFAULTS = {
     "api_key": "",
     "model": "@cf/ibm-granite/granite-4.0-h-micro",
     "max_tokens": "4096",                  # 原生 /ai/run 默认 256 会截断脚本，统一给足
-    "mode": "work",
     "enable_thinking": "false",
     "strict_tools": "true",
     "stream": "true",
@@ -68,6 +67,19 @@ def _log(ctx, msg):
         ctx.log.info(msg)
     except Exception:
         pass
+
+
+def _add_usage(job, u):
+    """记录一轮 LLM 调用的用量：追加到每轮明细，并累加进 job["usage"] 总计。"""
+    if not u:
+        return
+    rounds = job.setdefault("usage_rounds", [])
+    rounds.append({k: int(u.get(k, 0)) for k in
+                   ("prompt_tokens", "completion_tokens", "total_tokens")})
+    acc = job.get("usage") or {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    for k in ("prompt_tokens", "completion_tokens", "total_tokens"):
+        acc[k] = int(acc.get(k, 0)) + int(u.get(k, 0))
+    job["usage"] = acc
 
 
 # ---------------------------------------------------------------- 配置
@@ -111,11 +123,28 @@ def _norm_script_dir(value):
     return s.rstrip("/") or ""
 
 
+def _browse_path(value):
+    """目录浏览路径归一：根 / 合法；其余要求 / 开头、无 ..、无控制字符。"""
+    s = str(value or "").strip()
+    if not s.startswith("/") or ".." in s or "\\" in s \
+            or any(ord(c) < 32 for c in s):
+        return "/"
+    return s.rstrip("/") or "/"
+
+
+def _parent_path(path):
+    """返回上一级目录；根与根下第一级返回 /。"""
+    trimmed = (path or "").rstrip("/")
+    if not trimmed:
+        return "/"
+    parent = trimmed.rsplit("/", 1)[0] or "/"
+    return parent
+
+
 def _conf(ctx):
     raw = _load_raw(ctx)
     def g(k):
         return raw.get(k, DEFAULTS.get(k, ""))
-    mode = (str(g("mode") or "work").lower().strip() or "work")
     provider = _norm_provider(g("provider"))
     return {
         "provider": provider,
@@ -128,17 +157,10 @@ def _conf(ctx):
         # 默认关，要开需显式传 true；无论开关都带上该字段（Qwen3 默认开思考，不传 false 关不掉）。
         "enable_thinking": (str(g("enable_thinking") or "false").lower()
                             in ("1", "true", "yes", "on")),
-        # 运行模式：chat=自由对话（自然语言+正则抓代码块）；work=动作协议
-        # （最终响应强制 json_schema，出 {message, scripts[]}，前端不靠正则）。
-        "mode": mode,
         # 工具结构化输出：strict=true 时服务端按 schema 强约束 tool 参数。
         # 个别模型/网关不支持 strict 会返回 400，此时关掉即走宽松模式。
-        # work 模式下强制 strict（动作协议离不开结构化参数），chat 模式跟随设置。
-        "strict_tools": (mode != "chat" or
-                         str(g("strict_tools") or "true").lower()
-                         not in ("0", "false", "no", "off")),
-        # 是否对最终响应注入 response_format(json_schema)。仅 work 模式开启。
-        "use_schema": mode != "chat",
+        "strict_tools": str(g("strict_tools") or "true").lower()
+                        not in ("0", "false", "no", "off"),
         # 流式输出：开=逐 chunk 渲染思考/正文；关=等非流式完整响应。
         "stream": str(g("stream") or "true").lower() not in ("0", "false", "no", "off"),
         # 脚本落盘的 vfs 目录；非法值在 _script_dir 里回退默认
@@ -156,7 +178,6 @@ def _public_config(ctx):
         "cf_account_id": raw.get("cf_account_id", DEFAULTS["cf_account_id"]),
         "model": raw.get("model", DEFAULTS["model"]),
         "max_tokens": str(raw.get("max_tokens", DEFAULTS["max_tokens"])),
-        "mode": raw.get("mode", DEFAULTS["mode"]),
         "enable_thinking": str(raw.get("enable_thinking", DEFAULTS["enable_thinking"])),
         "strict_tools": str(raw.get("strict_tools", DEFAULTS["strict_tools"])),
         "stream": str(raw.get("stream", DEFAULTS["stream"])),
@@ -169,7 +190,7 @@ def _save_config(ctx, data):
     """合并保存用户配置到 ctx.kv；api_key 仅当显式传非空值才覆盖，避免回显抹掉已存 key。"""
     raw = _load_raw(ctx)
     for k in ("provider", "base_url", "cf_account_id", "model", "max_tokens",
-              "mode", "enable_thinking", "strict_tools", "stream"):
+              "enable_thinking", "strict_tools", "stream"):
         if data.get(k) is not None:
             raw[k] = str(data[k])
     if data.get("script_dir") is not None:
@@ -355,7 +376,7 @@ def _build_tools(strict, script_dir=DEFAULT_SCRIPT_DIR):
     ]
 
 
-def _system_prompt(use_schema, script_dir=DEFAULT_SCRIPT_DIR):
+def _system_prompt(script_dir=DEFAULT_SCRIPT_DIR):
     try:
         with open(os.path.join(DOC_DIR, "INDEX.md"), "r", encoding="utf-8") as f:
             index = f.read()
@@ -369,20 +390,13 @@ def _system_prompt(use_schema, script_dir=DEFAULT_SCRIPT_DIR):
         "请在扩展页查看并点击「执行」。\n"
         "4. 脚本要自包含：matplotlib 用 Agg 后端，产物 savefig 到 %s/。\n"
     ) % (script_dir, script_dir)
-    if use_schema:
-        # 工作模式：出口是结构化 JSON，不写自由文本、不裹 ```py 代码块。
-        head = (
-            "你是 Potential 上的 AI 助手（工作模式）。你通过生成 Python 脚本帮用户完成任务。\n"
-            "最终响应必须是符合 response_format 的 JSON 对象：message 写一句简短说明，"
-            "scripts 数组放生成的脚本（每项含 name、content）；无需脚本时 scripts 为空数组。\n"
-            "不要把脚本塞进 message，也不要用 ```py 代码块包裹。\n"
-        )
-    else:
-        # 聊天模式：自由对话，脚本用 ```py 代码块给出，前端用正则兜底。
-        head = (
-            "你是 Potential 上的 AI 助手（聊天模式）。可以正常对话、解释，也可以在需要时生成脚本。\n"
-            "需要生成脚本时，用 ```py ... ``` 代码块给出完整源码；脚本会由 write_file 落盘。\n"
-        )
+    # 统一结构化出口：最终响应是符合 response_format 的 JSON，不写自由文本、不裹代码块。
+    head = (
+        "你是 Potential 上的 AI 助手。你通过生成 Python 脚本帮用户完成任务。\n"
+        "最终响应必须是符合 response_format 的 JSON 对象：message 写一句简短说明，"
+        "scripts 数组放生成的脚本（每项含 name、content）；无需脚本时 scripts 为空数组。\n"
+        "不要把脚本塞进 message，也不要用代码块包裹。\n"
+    )
     return head + "规则：\n" + common + "\n# 文档索引\n" + index
 
 
@@ -458,6 +472,7 @@ def _post_chat_stream(ctx, cfg, body, job, provider):
 
         content_parts = []          # 本轮正文分片
         tool_acc = {}               # index -> {"id","name","arguments_parts"}
+        turn_usage = None           # 本轮 token 用量（收尾块才带真实值）
 
         for raw in resp.iter_lines():
             if not raw:
@@ -478,6 +493,11 @@ def _post_chat_stream(ctx, cfg, body, job, provider):
                 chunk = json.loads(data)
             except ValueError:
                 continue
+            # token 用量：Cloudflare 收尾块是 {"response","usage"} 无 choices，
+            # 硅基流动则在带 choices 的块里；每个块都试，后到的非零值覆盖前面的零值。
+            u = provider.usage(chunk)
+            if u:
+                turn_usage = u
             choices = provider.stream_choices(chunk)
             if not choices:
                 continue
@@ -520,6 +540,7 @@ def _post_chat_stream(ctx, cfg, body, job, provider):
             "type": "function",
             "function": {"name": acc["name"], "arguments": "".join(acc["args"])},
         })
+    _add_usage(job, turn_usage)   # 本轮用量累加（跨轮累计）
     msg = {"role": "assistant", "content": content}
     if tool_calls:
         msg["tool_calls"] = tool_calls
@@ -531,31 +552,24 @@ def _run_agent(ctx, job, user_text, history):
     """在后台线程跑。job 是 _jobs[job_id]，实时写回状态供前端轮询。"""
     try:
         cfg = _conf(ctx)
-        # 前端下拉指定的模式优先，覆盖设置项默认
-        mode_override = job.get("mode_override")
-        if mode_override in ("chat", "work"):
-            cfg["mode"] = mode_override
-            cfg["use_schema"] = (mode_override == "work")
-            if mode_override == "work":
-                cfg["strict_tools"] = True
         if not cfg["api_key"]:
             job.update(state="error", error="未配置 API Key，请到设置页填写")
             return
         provider = providersmod.get_provider(cfg["provider"])
-        messages = [{"role": "system", "content": _system_prompt(cfg["use_schema"], cfg["script_dir"])}]
+        messages = [{"role": "system", "content": _system_prompt(cfg["script_dir"])}]
         messages += history
         messages.append({"role": "user", "content": user_text})
 
-        # 工作模式：最终响应强制结构化契约。每一轮都带上不影响——
+        # 最终响应强制结构化契约。每一轮都带上不影响——
         # 中间轮模型在调 tool，不会产出 content；只在收尾轮按 schema 出 JSON。
-        payload_extra = {}
-        if cfg["use_schema"]:
-            payload_extra["response_format"] = {
+        payload_extra = {
+            "response_format": {
                 "type": "json_schema",
                 "json_schema": {"name": "assistant_response",
                                 "strict": True,
                                 "schema": RESPONSE_SCHEMA},
             }
+        }
 
         for _turn in range(MAX_TURNS):
             # 请求体由 provider 构造：OpenAI 兼容带 model+enable_thinking，
@@ -580,6 +594,7 @@ def _run_agent(ctx, job, user_text, history):
                     job.update(state="error", error="LLM %d: %s" % (resp.status_code, detail))
                     return
                 data = resp.json()
+                _add_usage(job, provider.usage(data))   # 本轮用量累加
                 msg = provider.normalize_message(provider.choices(data)[0]["message"])
                 # 非流式也把思考文本回填，供前端展示
                 thinking = msg.get("reasoning_content")
@@ -590,7 +605,6 @@ def _run_agent(ctx, job, user_text, history):
             calls = msg.get("tool_calls") or []
             if not calls:
                 job.update(state="done", reply=msg.get("content") or "",
-                           mode=("work" if cfg["use_schema"] else "chat"),
                            history=messages[1:])  # 去掉 system，存起来做多轮
                 return
             for c in calls:
@@ -629,7 +643,7 @@ def setup(ctx):
     # 路由用仓库约定：ctx.route.post/get(path, handler) 普通注册，非装饰器。
     # handler 入参按名映射——POST body 的 JSON 字段 / 路径参数（{name} 花括号）。
 
-    def chat(text="", mode=None, session_id=None):
+    def chat(text="", session_id=None):
         text = (text or "").strip()
         if not text:
             return {"ok": False, "error": "empty text"}
@@ -647,11 +661,11 @@ def setup(ctx):
         if not any(isinstance(m, dict) and m.get("role") == "user" for m in history_in):
             session["title"] = _session_title(text)
             _sessions_save(ctx, all_sessions)
-        # 前端可由下拉临时指定模式（chat/work），缺省用设置项默认值
-        mode_override = mode or None
         job_id = uuid.uuid4().hex
-        job = {"state": "running", "mode_override": mode_override,
+        job = {"state": "running",
                "content": "", "reasoning": "",
+               "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+               "usage_rounds": [],
                "session_id": sid, "history_in": history_in}
         _jobs[job_id] = job
         threading.Thread(target=_run_agent, args=(ctx, job, text, history_in), daemon=True).start()
@@ -677,16 +691,21 @@ def setup(ctx):
         if job.get("state") == "done":
             _commit_jobhistory(job)
             return {"ok": True, "state": "done", "reply": job.get("reply", ""),
-                    "mode": job.get("mode", "chat"),
                     "reasoning": job.get("reasoning", ""),
+                    "usage": job.get("usage", {}),
+                    "usage_rounds": job.get("usage_rounds", []),
                     "session_id": job.get("session_id")}
         if job.get("state") == "error":
             return {"ok": True, "state": "error", "error": job.get("error", ""),
-                    "reasoning": job.get("reasoning", "")}
+                    "reasoning": job.get("reasoning", ""),
+                    "usage": job.get("usage", {}),
+                    "usage_rounds": job.get("usage_rounds", [])}
         # running：带上本轮已累积的正文与思考，前端逐字增量渲染
         return {"ok": True, "state": "running",
                 "content": job.get("content", ""),
-                "reasoning": job.get("reasoning", "")}
+                "reasoning": job.get("reasoning", ""),
+                "usage": job.get("usage", {}),
+                "usage_rounds": job.get("usage_rounds", [])}
 
     def scripts():
         directory = _script_dir(ctx)
@@ -698,6 +717,31 @@ def setup(ctx):
         except Exception:
             names = []
         return {"ok": True, "scripts": names, "dir": directory}
+
+    def browse(path="/"):
+        """列一层 vfs 目录，供设置面板点选脚本目录。
+
+        只返回目录项（前端要选的是目录），附当前路径与父路径用于导航。
+        path 非法或不是目录时回退到根，保证前端总能浏览。
+        """
+        path = _browse_path(path)
+        try:
+            if not ctx.vfs.is_dir(path):
+                path = "/"
+            entries = []
+            for it in (ctx.vfs.list(path) or []):
+                if not isinstance(it, dict) or not it.get("dir"):
+                    continue
+                name = str(it.get("name") or "")
+                if not name:
+                    continue
+                child = (path.rstrip("/") + "/" + name)
+                entries.append({"name": name, "path": child})
+            entries.sort(key=lambda e: e["name"])
+            return {"ok": True, "path": path, "parent": _parent_path(path),
+                    "entries": entries}
+        except Exception as e:
+            return {"ok": False, "error": "%s: %s" % (type(e).__name__, e)}
 
     # 执行权在用户：前端点「执行」才调，AI 不参与。
     # content 是卡片自带的源码：先落盘再跑，不依赖模型是否调用过 write_file
@@ -783,6 +827,7 @@ def setup(ctx):
     ctx.route.post("/chat", chat)
     ctx.route.get("/chat/{job_id}", chat_poll)
     ctx.route.get("/scripts", scripts)
+    ctx.route.get("/browse", browse)
     ctx.route.post("/run", run)
     ctx.route.get("/config", config_get)
     ctx.route.post("/config", config_set)

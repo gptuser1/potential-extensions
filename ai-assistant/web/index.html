@@ -22,6 +22,7 @@
   .think[open] summary::before{content:'▾ ';}
   .think .think-body{font-size:12px;color:#8a8aa0;white-space:pre-wrap;margin-top:4px;max-height:220px;overflow:auto}
   .body-text{white-space:pre-wrap}
+  .usage{font:11px/1.4 monospace;color:var(--mut);margin-top:6px;white-space:pre-wrap;border-top:1px dashed #333;padding-top:4px}
   .script{background:#0e0e14;border:1px solid #333;border-radius:10px;padding:10px;margin:8px 0}
   .script pre{overflow:auto;font:12px/1.4 monospace;margin:6px 0;color:#c8c8d8}
   .script button{background:var(--ac);color:#fff;border:0;border-radius:8px;padding:6px 14px;font-size:13px}
@@ -29,7 +30,6 @@
   .script .err{color:#ff8f8f}
   #bar{flex-shrink:0;display:flex;align-items:center;gap:8px;padding:10px 16px calc(10px + env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid #2a2a38}
   #in{flex:1;min-width:0;background:var(--card);color:var(--fg);border:1px solid #333;border-radius:10px;padding:10px}
-  #mode{background:var(--card);color:var(--fg);border:1px solid #333;border-radius:10px;padding:0 8px;font-size:13px}
   #send{background:var(--ac);color:#fff;border:0;border-radius:10px;width:40px;height:40px;flex-shrink:0;font-size:20px;line-height:1;display:flex;align-items:center;justify-content:center}
   #gear{background:var(--card);color:var(--fg);border:1px solid #333;border-radius:10px;width:40px;height:40px;flex-shrink:0;font-size:16px;display:flex;align-items:center;justify-content:center}
   .hint{color:var(--mut);font-size:12px}
@@ -45,6 +45,21 @@
   #save{background:var(--ac);color:#fff}
   #cancel{background:#2a2a3d;color:var(--fg)}
   #tip{font-size:12px;color:#ffcf8f;margin-top:10px;display:none}
+  /* 脚本目录选择器 */
+  .dirpick{display:flex;gap:8px;align-items:center}
+  .dirpick .cur{flex:1;min-width:0;background:var(--bg);color:var(--fg);border:1px solid #333;border-radius:8px;padding:8px;font:12px monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .dirpick button{background:#2a2a3d;color:var(--fg);border:1px solid #333;border-radius:8px;padding:8px 12px;font-size:12px;white-space:nowrap}
+  #dirBrowser{margin-top:8px;border:1px solid #333;border-radius:8px;overflow:hidden}
+  #dirBrowser .nav{display:flex;align-items:center;gap:8px;padding:6px 8px;background:#161620;border-bottom:1px solid #2a2a38}
+  #dirBrowser .nav .p{flex:1;min-width:0;font:12px monospace;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #dirBrowser .nav button{background:#2a2a3d;color:var(--fg);border:0;border-radius:6px;padding:4px 10px;font-size:12px}
+  #dirBrowser .list{max-height:180px;overflow:auto}
+  #dirBrowser .item{padding:8px 10px;font-size:13px;cursor:pointer;border-bottom:1px solid #20202c;display:flex;align-items:center;gap:6px}
+  #dirBrowser .item:last-child{border-bottom:0}
+  #dirBrowser .item .ico{color:var(--ac)}
+  #dirBrowser .empty{padding:12px;color:var(--mut);font-size:12px;text-align:center}
+  #dirBrowser .foot{padding:8px;border-top:1px solid #2a2a38;text-align:right}
+  #dirBrowser .foot button{background:var(--ac);color:#fff;border:0;border-radius:8px;padding:6px 14px;font-size:12px}
   /* 会话工具栏与历史抽屉 */
   #sbar{flex-shrink:0;display:flex;align-items:center;gap:8px;padding:12px 16px 8px;border-bottom:1px solid #2a2a38}
   #sbar .title{flex:1;font-size:13px;color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -73,10 +88,6 @@
 <div id="log"><p class="hint">说需求，如「画一下 y=x²」。助手会生成脚本，你决定要不要执行。</p></div>
 <div id="bar">
   <button id="gear" title="设置">⚙</button>
-  <select id="mode" title="运行模式">
-    <option value="work" selected>工作模式</option>
-    <option value="chat">聊天模式</option>
-  </select>
   <input id="in" placeholder="输入需求…">
   <button id="send" title="发送">↑</button>
 </div>
@@ -104,11 +115,6 @@
     <input id="cfg_model" placeholder="Qwen/Qwen3-8B">
     <label>最大生成 Token</label>
     <input id="cfg_max_tokens" placeholder="4096" spellcheck="false">
-    <label>运行模式</label>
-    <select id="cfg_mode">
-      <option value="work">工作模式（结构化）</option>
-      <option value="chat">聊天模式（自由对话）</option>
-    </select>
     <label>开启思考</label>
     <select id="cfg_enable_thinking">
       <option value="false">关闭</option>
@@ -125,7 +131,19 @@
       <option value="false">关闭（等完整回复）</option>
     </select>
     <label>脚本目录（vfs 虚拟路径）</label>
-    <input id="cfg_script_dir" placeholder="/home/scripts" spellcheck="false">
+    <input id="cfg_script_dir" type="hidden" value="/home/scripts">
+    <div class="dirpick">
+      <div class="cur" id="dirCur">/home/scripts</div>
+      <button type="button" id="dirPick">选择目录</button>
+    </div>
+    <div id="dirBrowser" style="display:none">
+      <div class="nav">
+        <button type="button" id="dirUp">↑ 上级</button>
+        <span class="p" id="dirPath">/</span>
+      </div>
+      <div class="list" id="dirList"></div>
+      <div class="foot"><button type="button" id="dirUse">选此目录</button></div>
+    </div>
     <div id="tip"></div>
     <div class="row">
       <button id="cancel">取消</button>
@@ -188,26 +206,15 @@ function scriptCard(name, code){
   return card;
 }
 
-// 工作模式：reply 是 {message, scripts[]} 的 JSON，按字段渲染，不靠正则。
-function renderWork(reply){
+// 统一结构化出口：reply 是 {message, scripts[]} 的 JSON，按字段渲染。
+// 解析不出 JSON（模型偶发不守 schema）时把原文当普通文本显示，不再正则抽代码。
+function renderReply(reply){
   let data = null;
   try { data = JSON.parse(reply); } catch(e){ data = null; }
-  if (!data || !Array.isArray(data.scripts)) return null;  // 解析不动，交回落
+  if (!data || !Array.isArray(data.scripts)) return {message: reply || '', cards: []};
   const cards = data.scripts.map((s, i) =>
     scriptCard((s.name || ('script_' + (i+1) + '.py')), s.content || ''));
   return {message: data.message || '', cards};
-}
-
-// 聊天模式（及工作模式解析失败回落）：从 ```py ... ``` 抽代码块
-function renderChat(text){
-  const re = /```(?:python|py)?\n([\s\S]*?)```/g;
-  let m, idx = 0;
-  const cards = [];
-  while ((m = re.exec(text))){
-    const code = m[1].trim();
-    cards.push(scriptCard('script_' + (++idx) + '.py', code));
-  }
-  return {cleaned: text.replace(re, ''), cards};
 }
 
 async function runScript(name, code, card){
@@ -237,10 +244,21 @@ function assistantBubble(){
   think.appendChild(sum); think.appendChild(thinkBody);
   const body = document.createElement('div'); body.className = 'body-text';
   body.innerHTML = '<span class="hint">思考中…</span>';
-  root.appendChild(role); root.appendChild(think); root.appendChild(body);
+  const usage = document.createElement('div'); usage.className = 'usage'; usage.style.display = 'none';
+  root.appendChild(role); root.appendChild(think); root.appendChild(body); root.appendChild(usage);
   log.appendChild(root);
   scrollBottom();
-  return {root, think, thinkBody, body};
+  return {root, think, thinkBody, body, usage};
+}
+
+// 把每轮用量渲染成一行：逐轮列出 + 合计；无数据则不显示
+function showUsage(el, u, rounds){
+  if (!u || !u.total_tokens){ if (el) el.style.display='none'; return; }
+  const lines = (rounds||[]).map((r,i)=>
+    '第'+(i+1)+'轮 输入'+r.prompt_tokens+' / 输出'+r.completion_tokens);
+  lines.push('合计 输入'+u.prompt_tokens+' / 输出'+u.completion_tokens+' / 共'+u.total_tokens+' tokens');
+  el.textContent = lines.join('\n');
+  el.style.display = '';
 }
 
 async function send(){
@@ -249,12 +267,11 @@ async function send(){
   inp.value = '';
   add('user', text.replace(/</g,'&lt;'));
   const ui = assistantBubble();
-  const mode = (document.getElementById('mode') || {}).value || 'work';
   let started;
   try {
     started = await api('chat', {
       method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({text, mode, session_id: curSid})
+      body: JSON.stringify({text, session_id: curSid})
     });
   } catch(e){ ui.body.innerHTML = '<span class="err">请求失败：'+e.message+'</span>'; return; }
   if (!started.ok){ ui.body.innerHTML = '<span class="err">'+started.error+'</span>'; return; }
@@ -278,6 +295,7 @@ async function send(){
         const sec = Math.floor((Date.now()-startedAt)/1000);
         ui.body.innerHTML = '<span class="hint">思考中… ' + sec + 's</span>';
       }
+      showUsage(ui.usage, p.usage, p.usage_rounds);  // 逐轮刷新用量
       scrollBottom();  // 增量增长时始终跟到最新
       return;
     }
@@ -291,18 +309,14 @@ async function send(){
     }
     if (p.state === 'error'){
       ui.body.innerHTML = '<span class="err">'+p.error+'</span>';
+      showUsage(ui.usage, p.usage, p.usage_rounds);
       return;
     }
-    let message = '', cards = [];
-    if (p.mode === 'work'){
-      const r = renderWork(p.reply||'');
-      if (r){ message = r.message; cards = r.cards; }
-      else { const c = renderChat(p.reply||''); message = c.cleaned; cards = c.cards; }  // 回落
-    } else {
-      const c = renderChat(p.reply||''); message = c.cleaned; cards = c.cards;
-    }
+    const r = renderReply(p.reply||'');
+    const message = r.message, cards = r.cards;
     ui.body.innerHTML = message.replace(/</g,'&lt;') || '<span class="hint">(无文本)</span>';
     cards.forEach(c=> log.appendChild(c));
+    showUsage(ui.usage, p.usage, p.usage_rounds);  // 用量定稿
     scrollBottom();
     // 会话标题/时间变了，刷新历史抽屉和顶栏标题
     if (started.session_id) curSid = started.session_id;
@@ -315,7 +329,7 @@ let curSid = null;
 
 function setTitle(t){ document.getElementById('stitle').textContent = t || '新对话'; }
 
-// 把一轮历史渲染进 #log：user 显示文本，assistant 显示正文（尝试结构化再回落）。
+// 把一轮历史渲染进 #log：user 显示文本，assistant 显示结构化正文。
 function replay(history){
   log.innerHTML = '';
   for (const m of (history || [])){
@@ -325,15 +339,9 @@ function replay(history){
     } else if (m.role === 'assistant' && m.content){
       const ui = assistantBubble();
       ui.think.remove();  // 历史里不持久化思考过程
-      const r = renderWork(m.content);
-      if (r){
-        ui.body.textContent = r.message;
-        r.cards.forEach(c=> log.appendChild(c));
-      } else {
-        const c = renderChat(m.content);
-        ui.body.textContent = c.cleaned;
-        c.cards.forEach(card=> log.appendChild(card));
-      }
+      const r = renderReply(m.content);
+      ui.body.textContent = r.message;
+      r.cards.forEach(c=> log.appendChild(c));
     }
     // 工具调用轮（content 空）跳过，不展示给用户
   }
@@ -430,6 +438,49 @@ function applyProviderFields(provider){
 }
 document.getElementById('cfg_provider').onchange = e => applyProviderFields(e.target.value);
 
+// ---- 脚本目录选择器（vfs 目录点选，不手输路径）----
+const dirCur = document.getElementById('dirCur');
+const dirBrowser = document.getElementById('dirBrowser');
+const dirPath = document.getElementById('dirPath');
+const dirList = document.getElementById('dirList');
+let dirAt = '/';       // 浏览器当前所在目录
+let dirParent = '/';   // 后端返回的父目录，供「上级」使用
+
+function showDir(){ dirCur.textContent = document.getElementById('cfg_script_dir').value || '/'; }
+
+async function browseDir(path){
+  let d;
+  try { d = await api('browse?path=' + encodeURIComponent(path || '/')); }
+  catch(e){ dirList.innerHTML = '<div class="empty">读取目录失败：'+e.message+'</div>'; return; }
+  if (!d.ok){ dirList.innerHTML = '<div class="empty">'+(d.error||'读取失败')+'</div>'; return; }
+  dirAt = d.path || '/';
+  dirParent = d.parent || '/';
+  dirPath.textContent = dirAt;
+  document.getElementById('dirUp').disabled = (dirAt === '/');
+  dirList.innerHTML = '';
+  const entries = d.entries || [];
+  if (!entries.length){ dirList.innerHTML = '<div class="empty">（此目录为空）</div>'; return; }
+  for (const e of entries){
+    const row = document.createElement('div');
+    row.className = 'item';
+    row.innerHTML = '<span class="ico">📁</span><span>'+e.name.replace(/</g,'&lt;')+'</span>';
+    row.onclick = () => browseDir(e.path);  // 点目录进入下一层
+    dirList.appendChild(row);
+  }
+}
+
+document.getElementById('dirPick').onclick = ()=>{
+  const start = document.getElementById('cfg_script_dir').value || '/';
+  dirBrowser.style.display = 'block';
+  browseDir(start);
+};
+document.getElementById('dirUp').onclick = ()=> browseDir(dirParent);
+document.getElementById('dirUse').onclick = ()=>{
+  document.getElementById('cfg_script_dir').value = dirAt;
+  showDir();
+  dirBrowser.style.display = 'none';
+};
+
 async function openSettings(){
   let c; try { c = await api('config'); } catch(e){ tip.style.display='block'; tip.textContent='读取配置失败：'+e.message; mask.classList.add('show'); return; }
   const cfg = c.config || {};
@@ -440,11 +491,12 @@ async function openSettings(){
   setVal('cfg_cf_account_id', cfg.cf_account_id || '');
   setVal('cfg_model', cfg.model || (provider === 'cloudflare' ? '@cf/ibm-granite/granite-4.0-h-micro' : 'Qwen/Qwen3-8B'));
   setVal('cfg_max_tokens', cfg.max_tokens || '4096');
-  setVal('cfg_mode', cfg.mode || 'work');
   setVal('cfg_enable_thinking', String(cfg.enable_thinking || 'false'));
   setVal('cfg_strict_tools', String(cfg.strict_tools || 'true'));
   setVal('cfg_stream', String(cfg.stream === undefined ? 'true' : cfg.stream));
   setVal('cfg_script_dir', cfg.script_dir || '/home/scripts');
+  showDir();
+  dirBrowser.style.display = 'none';
   document.getElementById('cfg_api_key').value = '';
   tip.style.display = cfg.has_api_key ? 'none' : 'block';
   const need = provider === 'cloudflare' ? 'API Token 与 Account ID' : 'API Key';
@@ -463,7 +515,6 @@ document.getElementById('save').onclick = async ()=>{
     cf_account_id: document.getElementById('cfg_cf_account_id').value.trim(),
     model: document.getElementById('cfg_model').value.trim(),
     max_tokens: document.getElementById('cfg_max_tokens').value.trim(),
-    mode: document.getElementById('cfg_mode').value,
     enable_thinking: document.getElementById('cfg_enable_thinking').value,
     strict_tools: document.getElementById('cfg_strict_tools').value,
     stream: document.getElementById('cfg_stream').value,
@@ -475,8 +526,6 @@ document.getElementById('save').onclick = async ()=>{
   try { r = await api('config', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)}); }
   catch(e){ tip.style.display = 'block'; tip.textContent = '保存失败：' + e.message; return; }
   if (r.ok){
-    // 同步顶部模式下拉
-    const m = document.getElementById('mode'); if (m && body.mode) m.value = body.mode;
     closeSettings();
     if (!body.api_key && !r.config.has_api_key){
       add('assistant', '<span class="hint">已保存，但仍未配置 API Key，请再进设置填写。</span>');
@@ -491,7 +540,6 @@ document.getElementById('save').onclick = async ()=>{
   await loadSessions();
   const c = await api('config').catch(()=>({config:{}}));
   const cfg = c.config || {};
-  const m = document.getElementById('mode'); if (m && cfg.mode) m.value = cfg.mode;
   if (!cfg.has_api_key){
     const need = (cfg.provider || 'cloudflare') === 'cloudflare' ? 'API Token 与 Account ID' : 'API Key';
     add('assistant', '<span class="hint">首次使用请点 ⚙ 填写 ' + need + ' 等参数，否则请求会失败。</span>');

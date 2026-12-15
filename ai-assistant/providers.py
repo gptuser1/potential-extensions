@@ -48,6 +48,21 @@ def decode_args(raw):
     return raw if isinstance(raw, str) else "{}"
 
 
+def _norm_usage(u):
+    """把各家 usage 归一成 {prompt_tokens, completion_tokens, total_tokens}；无有效值返回 None。"""
+    if not isinstance(u, dict):
+        return None
+    try:
+        p = int(u.get("prompt_tokens") or 0)
+        c = int(u.get("completion_tokens") or 0)
+        t = int(u.get("total_tokens") or (p + c))
+    except (TypeError, ValueError):
+        return None
+    if p == 0 and c == 0 and t == 0:
+        return None
+    return {"prompt_tokens": p, "completion_tokens": c, "total_tokens": t}
+
+
 class BaseProvider:
     key = ""
     label = ""
@@ -78,9 +93,33 @@ class BaseProvider:
         """SSE 单块 JSON -> choices 列表。"""
         return chunk.get("choices") or []
 
+    def usage(self, data):
+        """从一次响应里取 token 用量，归一成 {prompt, completion, total}。
+
+        非流式传完整响应体；流式传单个 chunk（用量在 [DONE] 前的收尾块）。
+        取不到返回 None，由调用方跳过累加，不打断主流程。
+        """
+        u = None
+        if isinstance(data, dict):
+            # 非流式：OpenAI 顶层 usage / Cloudflare result.usage
+            for cand in (data.get("usage"),
+                         (data.get("result") or {}).get("usage")
+                         if isinstance(data.get("result"), dict) else None):
+                if isinstance(cand, dict) and (cand.get("total_tokens") or 0) > 0:
+                    u = cand
+                    break
+        return _norm_usage(u)
+
     def normalize_message(self, msg):
-        """归一 assistant message：reasoning 字段 + tool_calls 参数解码。"""
+        """归一 assistant message：reasoning 字段 + tool_calls 参数解码 + content 非空。
+
+        Cloudflare 原生端点在模型只调工具、不吐正文时返回 content=null；
+        该值原样存进 history 后，下一轮会被当成非法消息（schema 要求 content 是 string）
+        导致 400。这里统一把 None 归一成空串，流式/非流式两条路径都过本函数。
+        """
         msg = dict(msg or {})
+        if msg.get("content") is None:
+            msg["content"] = ""
         reasoning = msg.get("reasoning_content")
         if reasoning is None:
             reasoning = msg.get("reasoning")

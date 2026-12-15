@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<script>window.__noSwipeNav = true;</script>
+<link rel="stylesheet" href="/shell/ui.css">
+<style>
+  html,body{background:var(--panel)}
+  body.slotpage{padding:0 16px calc(20px + env(safe-area-inset-bottom))}
+  .flabel{margin-top:10px}
+  .srowline{display:flex;gap:8px;align-items:center}
+</style>
+</head><body class="slotpage">
+<div id="root"><div class="snote">读取仓库配置…</div></div>
+<div class="toast" id="toast"></div>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
+  ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+let ST = null;       // /state 返回
+let EXTS = [];       // /api/exts 的 exts
+let PKGS = [];       // /api/exts 的 pkgInstalled
+let POLLING = null;
+
+function toast(msg, ms){
+  const t = $('toast');
+  if(!t) return;
+  t.textContent = msg;
+  t.classList.add('on');
+  clearTimeout(t._h);
+  t._h = setTimeout(() => t.classList.remove('on'), ms || 2200);
+}
+async function jget(url){
+  const r = await fetch(url, {cache: 'no-store'});
+  return await r.json();
+}
+async function jpost(url, body){
+  const r = await fetch(url, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(body || {}),
+  });
+  return await r.json();
+}
+
+function sourceValue(st){
+  const cfg = st.config || {};
+  if(cfg.source === 'mirror'){
+    return (st.mirrors || []).includes(cfg.mirror) ? cfg.mirror : 'custom';
+  }
+  return cfg.source || 'auto';
+}
+
+function sourceOptions(st, current){
+  return (st.sources || []).map(x =>
+    `<option value="${esc(x.value)}"${x.value === current ? ' selected' : ''}>${esc(x.name)}</option>`
+  ).join('');
+}
+
+function normPkg(name){
+  return String(name || '').toLowerCase().replace(/[-_.]+/g, '-');
+}
+
+function render(){
+  const root = $('root');
+  if(!ST || !ST.config){
+    root.innerHTML = '<div class="snote">仓库状态不完整，请重试。</div>';
+    return;
+  }
+  const cfg = ST.config;
+  const cache = ST.cache || {};
+  const idx = cache.index;
+  const when = cache.at ? new Date(cache.at * 1000).toLocaleString() : '';
+  const srcHost = cache.source
+    ? cache.source.replace(/^https?:\/\//, '').split('/')[0]
+    : '';
+  const job = ST.job;
+  const busy = job && job.state === 'running';
+  const jobTxt = busy
+    ? (job.kind === 'refresh' ? '正在获取清单…' : '正在下载安装…')
+    : (cache.ready
+        ? `更新于 ${esc(when)} · ${idx.extensions.length} 个扩展${srcHost ? ' · ' + esc(srcHost) : ''}`
+        : '暂无清单，正在获取…');
+
+  let html = `
+    <div class="flabel">仓库地址</div>
+    <input class="field" id="rpUrl" spellcheck="false" autocapitalize="off"
+      value="${esc(cfg.url)}" placeholder="https://github.com/user/repo">
+    <div class="flabel">更新线路</div>
+    <select class="field" id="rpSource">${sourceOptions(ST, sourceValue(ST))}</select>
+    <div class="rp2">
+      <div>
+        <div class="flabel">分支</div>
+        <input class="field" id="rpBranch" spellcheck="false" autocapitalize="off"
+          value="${esc(cfg.branch)}" placeholder="main">
+      </div>
+      <div>
+        <div class="flabel">自定义镜像</div>
+        <input class="field" id="rpMirror" spellcheck="false" autocapitalize="off"
+          value="${esc(cfg.mirror)}" placeholder="选择「自定义镜像」时填写">
+      </div>
+    </div>
+    <div class="snote">
+      自动：直连 GitHub → jsDelivr → 内置镜像；自定义镜像需在左侧选择「自定义镜像」。镜像可能有缓存延迟。
+    </div>
+    <div class="sacts" style="margin:12px 0 10px">
+      <button onclick="saveCfg(this)" ${busy ? 'disabled' : ''}>保存并刷新</button>
+      <button class="ghost" onclick="refresh(this)" ${busy ? 'disabled' : ''}>刷新清单</button>
+    </div>
+    <div class="snote" id="rpMsg">${jobTxt}</div>
+    <div class="rpwarn" style="margin-top:12px">
+      扩展会以当前 App 权限在本机执行 Python 代码，请只获取可信仓库。
+    </div>
+  `;
+
+  if(idx && idx.extensions){
+    html += `
+      <div class="sh" style="padding:14px 0 0">
+        <span>${esc(idx.name || '可用扩展')}</span>
+        <em>${idx.extensions.length} 个</em>
+      </div>`;
+    if(!idx.extensions.length){
+      html += '<div class="snote">仓库清单为空。</div>';
+    }
+    const installed = {};
+    EXTS.forEach(e => { installed[e.id] = e; });
+    const installedPkgs = {};
+    PKGS.forEach(p => { installedPkgs[normPkg(p.name)] = true; });
+    const baseline = {requests: true, pillow: true};
+    html += idx.extensions.map(e => {
+      const cur = installed[e.id];
+      const same = cur && cur.version === e.version;
+      const label = cur ? (same ? '重新获取' : '更新') : '获取';
+      const now = cur ? ` · 已装 v${esc(cur.version)}` : '';
+      const deps = e.deps || [];
+      const need = deps.filter(d => {
+        const n = normPkg(d);
+        return !baseline[n] && !installedPkgs[n];
+      });
+      const depLine = deps.length
+        ? `<p class="rpdeps">依赖：${deps.map(d => esc(d)).join('、')}${
+            need.length ? ' <em class="miss">缺 ' + need.map(d => esc(d)).join('、') + '</em>'
+                        : ' <em class="ok">已就绪</em>'}</p>`
+        : '';
+      const btn = need.length
+        ? `<button class="ghost" onclick="toast('请先到 设置 → 运行时包 安装：' + ${JSON.stringify(need.join('、'))}, 4000)">缺依赖</button>`
+        : `<button class="${same ? 'ghost' : 'primary'}" ${busy ? 'disabled' : ''}
+            onclick="install('${esc(e.id)}', this)">${label}</button>`;
+      return `
+        <div class="rprow">
+          <div class="rpmeta">
+            <b>${esc(e.name)}</b>
+            <span>${esc(e.id)} · v${esc(e.version)}${now}</span>
+            <p>${esc(e.description || '（没有说明）')}</p>
+            ${depLine}
+          </div>
+          ${btn}
+        </div>`;
+    }).join('');
+  }
+  root.innerHTML = html;
+}
+
+async function loadAll(){
+  try{
+    ST = await jget('/ext/core-repo/api/state');
+    const d = await jget('/api/exts');
+    EXTS = d.exts || [];
+    PKGS = d.pkgInstalled || [];
+    render();
+    if(ST && ST.job && ST.job.state === 'running') startPoll();
+    else if(!ST || !ST.config || !ST.cache || !ST.cache.ready ||
+            (Date.now() / 1000 - (ST.cache.at || 0)) > 60){
+      refresh(null, true);
+    }
+  }catch(e){
+    $('root').innerHTML = `<div class="snote">读取失败：${esc(e.message)}</div>`;
+  }
+}
+
+async function saveCfg(btn){
+  const url = $('rpUrl').value.trim();
+  const branch = $('rpBranch').value.trim();
+  const selected = $('rpSource').value;
+  let source = selected;
+  let mirror = '';
+  if(selected === 'custom' || selected === 'mirror'){
+    source = 'mirror';
+    mirror = $('rpMirror').value.trim();
+    if(!mirror){ toast('请填写自定义镜像地址', 3000); return; }
+  }else if(selected.startsWith('https://')){
+    source = selected;
+  }
+  btn && (btn.disabled = true);
+  try{
+    const st = await jpost('/ext/core-repo/api/config', {url, branch, source, mirror});
+    if(!st || !st.ok || !st.config) throw new Error((st && st.error) || '保存失败');
+    ST = st;
+    render();
+    toast('仓库配置已保存', 1800);
+    await refresh();
+  }catch(e){
+    toast('保存失败：' + e.message, 3600);
+  }finally{
+    btn && (btn.disabled = false);
+  }
+}
+
+async function refresh(btn, quiet){
+  if(ST && ST.job && ST.job.state === 'running') return;
+  btn && (btn.disabled = true);
+  try{
+    const d = await jpost('/ext/core-repo/api/refresh', {});
+    if(!d || !d.ok){
+      if(d && d.busy) return;
+      throw new Error((d && d.error) || '刷新失败');
+    }
+    if(!quiet) toast('正在刷新清单…', 1200);
+    startPoll(quiet);
+  }catch(e){
+    if(!quiet) toast('刷新失败：' + e.message, 4200);
+    if(btn) btn.disabled = false;
+  }
+}
+
+function startPoll(quiet){
+  if(POLLING) clearInterval(POLLING);
+  POLLING = setInterval(async () => {
+    try{
+      const st = await jget('/ext/core-repo/api/state');
+      ST = st;
+      const job = st && st.job;
+      if(!job || job.state !== 'running'){
+        clearInterval(POLLING);
+        POLLING = null;
+        if(job && job.state === 'error'){
+          toast((job.kind === 'refresh' ? '刷新失败：' : '获取失败：') + (job.error || '未知错误'), 4500);
+        }else if(job && job.state === 'done'){
+          await handleDone(job, quiet);
+        }
+        await reloadAfter();
+      }else{
+        render();
+      }
+    }catch(e){
+      clearInterval(POLLING);
+      POLLING = null;
+      toast('状态读取失败：' + e.message, 3600);
+    }
+  }, 800);
+}
+
+async function handleDone(job, quiet){
+  if(job.kind === 'refresh'){
+    const n = (job.result && job.result.count) || 0;
+    if(!quiet) toast(`清单已更新 · ${n} 个扩展`, 2400);
+    return;
+  }
+  const res = job.result || {};
+  if(res.need_confirm){
+    const c = res.core || {};
+    const ok = confirm(
+      '安装内核级扩展「' + (c.name || c.id) + '」' + (c.version ? ' ' + c.version : '') +
+      '\n\n它将获得内核能力：' + ((c.kernel || []).join('、') || '无') +
+      '\n\n确认授权并安装？'
+    );
+    if(!ok){ toast('已取消安装'); return; }
+    try{
+      const r = await jpost('/api/import/confirm', {token: res.token});
+      if(r.ok) toast(r.message || '导入成功', 2600);
+      else toast('导入失败：' + (r.error || '未知原因'), 3600);
+    }catch(e){
+      toast('导入失败：' + e.message, 3600);
+    }
+    return;
+  }
+  if(res.ok){
+    toast(res.message || `已获取 ${res.id || ''}`, 2800);
+  }else{
+    toast('获取失败：' + (res.error || '未知原因'), 4500);
+  }
+}
+
+async function install(id, btn){
+  if(!ST || (ST.job && ST.job.state === 'running')) return;
+  btn && (btn.disabled = true);
+  btn && (btn.textContent = '获取中…');
+  try{
+    const d = await jpost('/ext/core-repo/api/install', {id});
+    if(!d || !d.ok){
+      if(d && d.busy) return;
+      throw new Error((d && d.error) || '获取失败');
+    }
+    startPoll();
+  }catch(e){
+    toast('获取失败：' + e.message, 4500);
+    if(btn){ btn.disabled = false; btn.textContent = '获取'; }
+  }
+}
+
+async function reloadAfter(){
+  try{
+    const [st, d] = await Promise.all([jget('/ext/core-repo/api/state'), jget('/api/exts')]);
+    ST = st;
+    EXTS = d.exts || [];
+    PKGS = d.pkgInstalled || [];
+    render();
+    // 通知父页（设置页/桌面）刷新扩展列表与桌面图标；父页会重绘管理面板。
+    if(window.parent && typeof window.parent.manageLoad === 'function'){
+      setTimeout(() => {
+        try { window.parent.manageLoad(); } catch(_){}
+      }, 600);
+    }
+  }catch(e){
+    toast('刷新列表失败：' + e.message, 3600);
+  }
+}
+
+window.addEventListener('load', loadAll);
+window.__onShow = loadAll;
+</script>
+</body></html>

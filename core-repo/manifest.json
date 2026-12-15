@@ -1,0 +1,23 @@
+{
+  "id": "core-repo",
+  "name": "扩展仓库",
+  "version": "0.1.0",
+  "entry": "main",
+  "type": "core",
+  "description": "内核级扩展：远端仓库配置、清单浏览与扩展安装",
+  "permissions": [
+    "net",
+    "service"
+  ],
+  "kernel": [
+    "repo"
+  ],
+  "settings": {
+    "id": "repo",
+    "title": "扩展仓库",
+    "icon": "⇣",
+    "note": "从远端获取与更新扩展",
+    "web": "web/settings.html",
+    "order": 10
+  }
+}

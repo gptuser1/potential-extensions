@@ -1,7 +1,7 @@
 {
   "id": "tmplink",
   "name": "钛盘上传",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "entry": "main",
   "permissions": [
     "net",

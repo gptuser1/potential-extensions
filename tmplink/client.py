@@ -102,12 +102,20 @@ class Client:
         return Result(True, int(data.get("quota") or 0))
 
     def workspace(self, page=1):
-        """返回 [{name, size, ukey}]。"""
+        """返回 [{name, size, ukey}]。
+
+        和 list_of_direct 一样，空仓库返回 data=false + status=0，
+        这表示「还没上传过文件」，不是错误，归一成空列表。
+        """
         body = self._direct("list_of_workspace", page=page)
+        if body is None:
+            return _fail("网络或响应解析失败")
+        if body.get("status") == 1:
+            return Result(True, body.get("data") or [])
+        if body.get("status") == 0 and not body.get("data"):
+            return Result(True, [])
         ok, err = self._status(body)
-        if not ok:
-            return _fail(err)
-        return Result(True, body.get("data") or [])
+        return _fail(err)
 
     def directs(self, page=1):
         """返回 [{dkey, name, size, etime, link}]。

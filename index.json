@@ -408,7 +408,7 @@
     {
       "id": "tmplink",
       "name": "钛盘上传",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "description": "上传文件到 TMP.link，用官网分享页链接分享，可选建直链",
       "color": "#4C9BE8",
       "permissions": [

@@ -1,9 +1,12 @@
 """AI 助手扩展。
 
 职责边界（重要）：
-- AI 侧只暴露两个工具：read_doc（按需读内置文档）、write_file（把生成的脚本
-  落盘到 vfs 共享卷的脚本目录，默认 /home/scripts/，可在设置面板改）。
+- AI 侧可提供两个工具：read_doc（按需读用户勾选暴露的 vfs 文档）、write_file
+  （保存脚本；通常直接用最终 JSON 的 scripts 交付）。工具模式关闭时都不发。
   **没有 run_script 工具**——执行权不在 AI。
+- 模型收到的 system 由三部分组成：用户可编辑的 system_prompt（默认只有输出
+  契约）、运行时反射的可用服务清单（ctx.list_services + inspect）、用户勾选
+  的 vfs 文档清单/全文。不写死目录/库/时限/savefig，不打包静态文档。
 - 脚本生成后展示在扩展页，由用户自己决定是否执行；点「执行」才走 run 路由，
   由后端调 repl.run service 跑 vfs 里的脚本。执行不经过 LLM。
 
@@ -31,6 +34,7 @@ delta.reasoning_content、正文在 delta.content、工具调用按 index 分片
 
 import os
 import re
+import inspect
 import json
 import time
 import uuid
@@ -40,7 +44,6 @@ import requests
 
 from . import providers as providersmod
 
-DOC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "doc")
 DEFAULT_SCRIPT_DIR = "/home/scripts"   # 默认脚本目录；用户可在设置面板改（repl 需同树）
 MAX_TURNS = 6                          # agent loop 最大轮数，防 read_doc 死循环
 CONFIG_KEY = "config"                  # ctx.kv 里存配置的键
@@ -49,6 +52,14 @@ LLM_CONNECT_TIMEOUT = 10               # 连接超时（秒）
 LLM_READ_TIMEOUT = 120                 # 读取超时（秒）；Qwen3 带 tools+schema 常超 30s
 LLM_MAX_RETRIES = 1                    # 仅对读超时重试（网络抖动），其他错误不重试
 _jobs = {}                             # job_id -> {state, ...}，进程内；新对话不清理也无害
+
+# 默认系统提示词：只有输出契约，不含任何环境/库/时限/目录/savefig 约定。
+# 这些是执行层与用户自己的事，模型不该知道——全部由用户在设置里自行增补。
+DEFAULT_SYSTEM_PROMPT = "返回 JSON：{message, scripts:[{name, content}]}。只给脚本文件名和源码。"
+
+# 文档约定目录：用户在 vfs 里放 .md，通过设置勾选哪些暴露给模型。
+# 与应用扩展数据隔离，不写死进提示词——模型只见到清单里的文件名。
+DOCS_DIR = "/home/ai-assistant/docs"
 
 DEFAULTS = {
     "provider": "cloudflare",              # 默认 Cloudflare 原生；openai=OpenAI 兼容
@@ -61,9 +72,9 @@ DEFAULTS = {
     "strict_tools": "true",
     "stream": "true",
     "history_turns": "6",                  # 滑动窗口：保留最近 N 轮完整对话，更早的压成摘要
-    # 文档内嵌模式：把内置文档写进 system，不发 tools，模型直接产出结构化 JSON。
-    # 默认开——小模型（GLM/关思考）在 tools+schema 下会陷入工具循环不出结果。
+    # 文档内嵌模式：开=勾选文档的全文拼进 system；关=只给清单，模型用 read_doc 按需读。
     "embed_docs": "true",
+    "system_prompt": DEFAULT_SYSTEM_PROMPT,  # 用户可整体编辑；默认只有输出契约
     "script_dir": DEFAULT_SCRIPT_DIR,
 }
 
@@ -291,6 +302,27 @@ def _norm_script_dir(value):
     return s.rstrip("/") or ""
 
 
+def _norm_doc_files(value):
+    """勾选暴露给模型的文档路径列表：vfs 绝对路径、.md、无 ..、去重、限长。"""
+    if not isinstance(value, list):
+        return []
+    out = []
+    for item in value[:50]:
+        s = str(item or "").strip()
+        if not s.startswith("/") or not s.endswith(".md") or ".." in s or "\\" in s:
+            continue
+        if any(ord(c) < 32 for c in s) or len(s) > 400:
+            continue
+        if s not in out:
+            out.append(s)
+    return out
+
+
+def _doc_basename(vpath):
+    """文档暴露给模型时用的文件名（basename）。添加时校验唯一，避免撞名。"""
+    return vpath.rstrip("/").rsplit("/", 1)[-1]
+
+
 def _browse_path(value):
     """目录浏览路径归一：根 / 合法；其余要求 / 开头、无 ..、无控制字符。"""
     s = str(value or "").strip()
@@ -340,8 +372,12 @@ def _conf(ctx):
         # clamp 到 2~50，防止填 0/负数把上下文清空或填超大省不下 token。
         "history_turns": min(HISTORY_TURNS_MAX, max(
             HISTORY_TURNS_MIN, _norm_pos_int(g("history_turns"), int(DEFAULTS["history_turns"])))),
-        # 文档内嵌模式：开=文档进 system、不发 tools、只出 JSON；关=走原来的工具调用。
+        # 文档内嵌模式：开=勾选文档全文拼进 system；关=只给清单，read_doc 按需读。
         "embed_docs": str(g("embed_docs") or "true").lower() not in ("0", "false", "no", "off"),
+        # 系统提示词：用户整体可编辑，默认只有输出契约。
+        "system_prompt": str(g("system_prompt") or DEFAULT_SYSTEM_PROMPT),
+        # 勾选暴露给模型的 vfs 文档路径（文档管理页维护）。
+        "doc_files": _norm_doc_files(raw.get("doc_files")),
         # 脚本落盘的 vfs 目录；非法值在 _script_dir 里回退默认
         "script_dir": _script_dir(ctx),
     }
@@ -375,6 +411,8 @@ def _public_config(ctx):
         "stream": str(raw.get("stream", DEFAULTS["stream"])),
         "history_turns": str(raw.get("history_turns", DEFAULTS["history_turns"])),
         "embed_docs": str(raw.get("embed_docs", DEFAULTS["embed_docs"])),
+        "system_prompt": str(raw.get("system_prompt", DEFAULT_SYSTEM_PROMPT)),
+        "doc_files": _norm_doc_files(raw.get("doc_files")),
         "script_dir": _script_dir(ctx),
         "has_api_key": bool(acc.get("api_key") or raw.get("api_key")),
     }
@@ -389,6 +427,10 @@ def _save_config(ctx, data):
     for k in ("model", "max_tokens", "enable_thinking", "strict_tools", "stream", "history_turns", "embed_docs"):
         if data.get(k) is not None:
             raw[k] = str(data[k])
+    if data.get("system_prompt") is not None:
+        raw["system_prompt"] = str(data["system_prompt"])
+    if data.get("doc_files") is not None:
+        raw["doc_files"] = _norm_doc_files(data["doc_files"])
     if data.get("script_dir") is not None:
         norm = _norm_script_dir(data["script_dir"])
         raw["script_dir"] = norm or DEFAULT_SCRIPT_DIR
@@ -489,30 +531,51 @@ RESPONSE_SCHEMA = {
 
 
 # ---------------------------------------------------------------- 工具实现
-def _rewrite_doc(text, script_dir):
-    """文档里写死了默认目录示例；按当前配置的脚本目录改写，避免 AI 按老路径落盘。"""
-    if not script_dir or script_dir == DEFAULT_SCRIPT_DIR:
-        return text
-    return text.replace(DEFAULT_SCRIPT_DIR, script_dir)
+def _doc_index(ctx):
+    """返回勾选暴露的文档 [{name, path, lines}]；只列真实存在的 .md。
+
+    name 是 basename，暴露给模型；path 是 vfs 绝对路径，读取时用。严格按
+    cfg.doc_files 白名单，模型碰不到未勾选的文件。读取失败的文件跳过。
+    """
+    cfg = _conf(ctx)
+    out = []
+    for vpath in cfg["doc_files"]:
+        try:
+            if not ctx.vfs.is_file(vpath):
+                continue
+            text = ctx.vfs.read_text(vpath)
+        except Exception:
+            continue
+        out.append({
+            "name": _doc_basename(vpath),
+            "path": vpath,
+            "lines": len(text.splitlines()),
+        })
+    return out
 
 
-def _tool_read_doc(args, script_dir=DEFAULT_SCRIPT_DIR):
-    path = args.get("path", "")
-    # 只允许读 doc/ 下的 .md，挡住 .. 与绝对路径
-    if not path.endswith(".md") or ".." in path or path.startswith("/"):
-        return {"ok": False, "error": "path must be a .md under doc/, no '..' or leading '/'"}
-
-    full = os.path.join(DOC_DIR, path)
-    if not os.path.isfile(full):
-        return {"ok": False, "error": "no such doc: %s" % path}
-    with open(full, "r", encoding="utf-8") as f:
-        text = f.read()
-    # 简易分页，防单文件撑爆上下文
-    offset = int(args.get("offset", 0))
-    limit = int(args.get("limit", 400))
+def _tool_read_doc(ctx, args):
+    """读一份勾选暴露的 vfs 文档；path 用文件名（basename）匹配白名单。"""
+    name = str(args.get("path") or "").strip()
+    # 只接受纯文件名，挡住路径穿越
+    if not name.endswith(".md") or "/" in name or ".." in name:
+        return {"ok": False, "error": "path must be a document filename (.md)"}
+    match = None
+    for doc in _doc_index(ctx):
+        if doc["name"] == name:
+            match = doc
+            break
+    if match is None:
+        return {"ok": False, "error": "document not exposed: %s" % name}
+    try:
+        text = ctx.vfs.read_text(match["path"])
+    except Exception as e:
+        return {"ok": False, "error": "read failed: %s" % e}
+    offset = max(0, int(args.get("offset") or 0))
+    limit = min(2000, max(1, int(args.get("limit") or 400)))
     lines = text.splitlines()
-    chunk = _rewrite_doc("\n".join(lines[offset:offset + limit]), script_dir)
-    return {"ok": True, "path": path, "total_lines": len(lines),
+    chunk = "\n".join(lines[offset:offset + limit])
+    return {"ok": True, "path": name, "total_lines": len(lines),
             "offset": offset, "content": chunk}
 
 
@@ -541,7 +604,7 @@ def _build_tools(strict, script_dir=DEFAULT_SCRIPT_DIR):
             "type": "object",
             "additionalProperties": False,
             "properties": {
-                "path": {"type": "string", "description": "doc/ 下的相对路径，如 repl-env.md；先看 INDEX.md"},
+                "path": {"type": "string", "description": "文档文件名（系统提示词里的可用文档清单中列出）"},
                 "offset": {"type": ["integer", "null"], "description": "起始行，默认 0"},
                 "limit": {"type": ["integer", "null"], "description": "读取行数，默认 400"},
             },
@@ -560,7 +623,7 @@ def _build_tools(strict, script_dir=DEFAULT_SCRIPT_DIR):
         read_params = {
             "type": "object",
             "properties": {
-                "path": {"type": "string", "description": "doc/ 下的相对路径，如 repl-env.md；先看 INDEX.md"},
+                "path": {"type": "string", "description": "文档文件名（系统提示词里的可用文档清单中列出）"},
                 "offset": {"type": "integer", "description": "起始行，默认 0"},
                 "limit": {"type": "integer", "description": "读取行数，默认 400"},
             },
@@ -579,7 +642,7 @@ def _build_tools(strict, script_dir=DEFAULT_SCRIPT_DIR):
             "type": "function",
             "function": {
                 "name": "read_doc",
-                "description": "读取 ai-assistant 内置文档。path 用 repl-env.md 查执行环境与用法；用 services.md 查全仓跨扩展服务契约（签名/参数/返回）。写脚本前不确定环境、或要调别的扩展时调用；普通寒暄不要调。",
+                "description": "读取用户暴露的参考文档全文。path 用系统提示词「可用文档」清单里列出的文件名。需要某个文档细节时调用；普通寒暄不要调。",
                 "parameters": read_params,
                 **({"strict": True} if strict else {}),
             },
@@ -588,7 +651,7 @@ def _build_tools(strict, script_dir=DEFAULT_SCRIPT_DIR):
             "type": "function",
             "function": {
                 "name": "write_file",
-                "description": "把生成的 Python 脚本落盘到 vfs 共享卷 %s/。写完告诉用户去扩展页点执行即可，不要自己执行。" % script_dir,
+                "description": "保存一份 Python 脚本（name 文件名 + content 源码）。通常直接用最终 JSON 的 scripts 交付即可，本工具仅按需使用。",
                 "parameters": write_params,
                 **({"strict": True} if strict else {}),
             },
@@ -596,58 +659,81 @@ def _build_tools(strict, script_dir=DEFAULT_SCRIPT_DIR):
     ]
 
 
-def _embedded_docs(script_dir=DEFAULT_SCRIPT_DIR):
-    """读全部内置文档全文（约 5KB），拼进 system。内嵌模式下替代 read_doc。
+def _service_section(ctx):
+    """用通信拓扑动态生成当前可用服务清单（SOME/IP-SD 式：谁上线谁出现）。
 
-    文档本来就小，一次给全比让模型反复调工具读分页更省 token，也根治小模型
-    在 tools+schema 下只调工具不出结果的问题。读取失败的文件跳过，不让单个
-    坏文件拖垮整个 system prompt。
+    运行时 ctx.list_services() 拿当前真实注册的服务，ctx.use() 取对象后
+    inspect 反射每个方法的签名。没装/没启用的扩展不在表里，模型看不到，
+    不会写出调用不存在服务的脚本。零静态文档、零版本号依赖。
+
+    反射只拿得到方法名/参数名/默认值，拿不到参数类型与说明（那在源码注释里）；
+    对写 Python 调用代码足够。任何环节异常都返回空串，不影响主 prompt。
     """
-    parts = []
-    for name in ("INDEX.md", "repl-env.md", "services.md"):
+    try:
+        rows = ctx.list_services() or []
+    except Exception:
+        return ""
+    lines = []
+    for row in rows:
+        name = row.get("name") if isinstance(row, dict) else None
+        methods = row.get("methods") or [] if isinstance(row, dict) else []
+        if not name or not methods:
+            continue
+        sigs = []
         try:
-            with open(os.path.join(DOC_DIR, name), "r", encoding="utf-8") as f:
-                text = f.read()
+            obj = ctx.use(name)
         except Exception:
             continue
-        parts.append("===== %s =====\n%s" % (name, _rewrite_doc(text, script_dir)))
-    return "\n\n".join(parts)
+        for meth in methods:
+            try:
+                fn = obj[meth] if isinstance(obj, dict) else getattr(obj, meth, None)
+                sig = str(inspect.signature(fn)) if callable(fn) else "()"
+            except Exception:
+                sig = "(?)"
+            sigs.append("%s%s" % (meth, sig))
+        lines.append("- ctx.use(\"%s\"): %s" % (name, "；".join(sigs)))
+    if not lines:
+        return ""
+    return "\n当前可用服务（脚本里按需 ctx.use 调用，方法签名如下）：\n" + "\n".join(lines)
 
 
-def _system_prompt(script_dir=DEFAULT_SCRIPT_DIR, embed_docs=False):
-    try:
-        with open(os.path.join(DOC_DIR, "INDEX.md"), "r", encoding="utf-8") as f:
-            index = f.read()
-    except Exception:
-        index = "(INDEX 缺失)"
-    index = _rewrite_doc(index, script_dir)
-    # 统一结构化出口：最终响应是符合 response_format 的 JSON，不写自由文本、不裹代码块。
-    head = (
-        "你是 Potential 上的 AI 助手。你通过生成 Python 脚本帮用户完成任务。\n"
-        "最终响应必须是符合 response_format 的 JSON 对象：message 写一句简短说明，"
-        "scripts 数组放生成的脚本（每项含 name、content）；无需脚本时 scripts 为空数组。\n"
-        "不要把脚本塞进 message，也不要用代码块包裹。\n"
-    )
-    if embed_docs:
-        # 内嵌模式：文档已随 system 给出，规则只留产出要求；没有工具可循环。
-        common = (
-            "1. 下方「内置文档」已给出执行环境与跨扩展服务契约，写脚本直接参考，不要臆测。\n"
-            "2. 脚本以 scripts 数组随最终 JSON 一起返回（每项 name/content），由前端落盘到 %s/。\n"
-            "3. 你【不能】执行脚本。交付脚本后告诉用户：脚本已生成，"
-            "请在扩展页查看并点击「执行」。\n"
-            "4. 脚本要自包含：matplotlib 用 Agg 后端，产物 savefig 到 %s/。\n"
-        ) % (script_dir, script_dir)
-        return (head + "规则：\n" + common
-                + "\n# 内置文档（已完整提供，无需再读取）\n" + _embedded_docs(script_dir))
-    # 工具模式（旧行为）：靠 read_doc 按需读文档。
-    common = (
-        "1. 需要环境/用法信息时先调 read_doc 查文档，别凭记忆写。\n"
-        "2. 用 write_file 把脚本写到 %s/，命名贴合需求。\n"
-        "3. 你【不能】执行脚本。写完脚本后告诉用户：脚本已生成，"
-        "请在扩展页查看并点击「执行」。\n"
-        "4. 脚本要自包含：matplotlib 用 Agg 后端，产物 savefig 到 %s/。\n"
-    ) % (script_dir, script_dir)
-    return head + "规则：\n" + common + "\n# 文档索引\n" + index
+def _doc_section(ctx, embed=False):
+    """文档清单 + 可选全文。清单列 basename 与行数；内嵌模式再附全文。
+
+    只来自用户勾选的 vfs 文档，扩展不预设任何文档内容。全文读取失败的文件
+    在 _doc_index 阶段已跳过，这里再兜一层，不让单个坏文件拖垮 prompt。
+    """
+    docs = _doc_index(ctx)
+    if not docs:
+        return ""
+    lines = "\n可用参考文档（需要全文时用 read_doc({path:文件名}) 读取）：\n"
+    lines += "\n".join("- %s（%d 行）" % (d["name"], d["lines"]) for d in docs)
+    if embed:
+        lines += "\n\n参考文档全文：\n"
+        for d in docs:
+            try:
+                text = ctx.vfs.read_text(d["path"])
+            except Exception:
+                continue
+            lines += "\n===== %s =====\n%s\n" % (d["name"], text)
+    return lines
+
+
+def _system_prompt(ctx, cfg):
+    """组装 system：用户可编辑的提示词 + 动态服务清单 + 文档清单/全文。
+
+    用户提示词是唯一"规则"来源，默认只有输出契约；环境/库/时限/目录/savefig
+    一概不写——那些是执行层与用户自己的事。动态部分（能力/文档）按本次运行时
+    真实状态生成，不随扩展版本过期。
+    """
+    parts = [cfg["system_prompt"]]
+    svc = _service_section(ctx)
+    if svc:
+        parts.append(svc)
+    docs = _doc_section(ctx, embed=cfg["embed_docs"])
+    if docs:
+        parts.append(docs)
+    return "\n".join(parts)
 
 
 # ---------------------------------------------------------------- LLM 调用
@@ -807,8 +893,7 @@ def _run_agent(ctx, job, user_text, history):
             return
         provider = providersmod.get_provider(cfg["provider"])
         embed = cfg["embed_docs"]
-        messages = [{"role": "system",
-                     "content": _system_prompt(cfg["script_dir"], embed_docs=embed)}]
+        messages = [{"role": "system", "content": _system_prompt(ctx, cfg)}]
         # 滑动窗口：只带最近 N 轮完整对话，更早的压成摘要（零 token 成本）。
         # 传进来的 history 已在上一轮存盘时经 _compact_history 瘦身，这里再按轮裁剪。
         messages += _window_history(history, cfg["history_turns"])
@@ -898,7 +983,7 @@ def _run_agent(ctx, job, user_text, history):
                 except Exception:
                     args = {}
                 if name == "read_doc":
-                    result = _tool_read_doc(args, cfg["script_dir"])
+                    result = _tool_read_doc(ctx, args)
                 elif name == "write_file":
                     result = _tool_write_file(ctx, args)
                 else:
@@ -1034,6 +1119,91 @@ def setup(ctx):
         except Exception as e:
             return {"ok": False, "error": "%s: %s" % (type(e).__name__, e)}
 
+    # ---- 文档管理：用户在 vfs 里挑 .md 暴露给模型，可在线编辑内容 ----
+    def docs_list():
+        """列出已勾选暴露的文档（name/path/lines/content），供设置页渲染与编辑。"""
+        items = []
+        for d in _doc_index(ctx):
+            content = ""
+            try:
+                content = ctx.vfs.read_text(d["path"])
+            except Exception:
+                pass
+            items.append({"name": d["name"], "path": d["path"],
+                          "lines": d["lines"], "content": content})
+        return {"ok": True, "docs": items, "suggest_dir": DOCS_DIR}
+
+    def docs_browse(path="/"):
+        """浏览 vfs 目录，返回子目录 + .md 文件，供挑选要暴露的文档。"""
+        path = _browse_path(path)
+        try:
+            if not ctx.vfs.is_dir(path):
+                path = "/"
+            dirs, files = [], []
+            for it in (ctx.vfs.list(path) or []):
+                if not isinstance(it, dict):
+                    continue
+                name = str(it.get("name") or "")
+                if not name:
+                    continue
+                child = (path.rstrip("/") + "/" + name)
+                if it.get("dir"):
+                    dirs.append({"name": name, "path": child})
+                elif name.endswith(".md"):
+                    files.append({"name": name, "path": child})
+            dirs.sort(key=lambda e: e["name"])
+            files.sort(key=lambda e: e["name"])
+            return {"ok": True, "path": path, "parent": _parent_path(path),
+                    "dirs": dirs, "files": files}
+        except Exception as e:
+            return {"ok": False, "error": "%s: %s" % (type(e).__name__, e)}
+
+    def docs_add(path=""):
+        """把一个 vfs .md 加入勾选列表；校验存在性与文件名唯一（basename 撞名会混淆模型）。"""
+        vpath = _norm_doc_files([path])
+        if not vpath:
+            return {"ok": False, "error": "path must be a vfs .md absolute path"}
+        vpath = vpath[0]
+        try:
+            if not ctx.vfs.is_file(vpath):
+                return {"ok": False, "error": "document not found in vfs"}
+        except Exception as e:
+            return {"ok": False, "error": "%s: %s" % (type(e).__name__, e)}
+        raw = _load_raw(ctx)
+        current = _norm_doc_files(raw.get("doc_files"))
+        if vpath in current:
+            return {"ok": True, "docs": current}  # 幂等
+        new_name = _doc_basename(vpath)
+        for existing in current:
+            if _doc_basename(existing) == new_name:
+                return {"ok": False, "error": "同名文档已存在：%s（请改名后再添加）" % new_name}
+        current.append(vpath)
+        raw["doc_files"] = current
+        ctx.kv.set(CONFIG_KEY, raw)
+        return {"ok": True, "docs": current}
+
+    def docs_remove(path=""):
+        vpath = str(path or "").strip()
+        raw = _load_raw(ctx)
+        current = _norm_doc_files(raw.get("doc_files"))
+        updated = [p for p in current if p != vpath]
+        if updated != current:
+            raw["doc_files"] = updated
+            ctx.kv.set(CONFIG_KEY, raw)
+        return {"ok": True, "docs": updated}
+
+    def docs_save(path="", content=""):
+        """编辑勾选文档的内容，写回 vfs；只允许改已勾选的文件。"""
+        vpath = str(path or "").strip()
+        current = _norm_doc_files(_load_raw(ctx).get("doc_files"))
+        if vpath not in current:
+            return {"ok": False, "error": "document not exposed"}
+        try:
+            ctx.vfs.write_text(vpath, str(content))
+        except Exception as e:
+            return {"ok": False, "error": "save failed: %s" % e}
+        return {"ok": True, "path": vpath, "bytes": len(str(content).encode("utf-8"))}
+
     # 执行权在用户：前端点「执行」才调，AI 不参与。
     # content 是卡片自带的源码：先落盘再跑，不依赖模型是否调用过 write_file
     # （工作模式 response_format 强制 JSON 时模型常直接返回代码、不调工具）。
@@ -1119,6 +1289,11 @@ def setup(ctx):
     ctx.route.get("/chat/{job_id}", chat_poll)
     ctx.route.get("/scripts", scripts)
     ctx.route.get("/browse", browse)
+    ctx.route.get("/docs", docs_list)
+    ctx.route.get("/docs/browse", docs_browse)
+    ctx.route.post("/docs/add", docs_add)
+    ctx.route.post("/docs/remove", docs_remove)
+    ctx.route.post("/docs/save", docs_save)
     ctx.route.post("/run", run)
     ctx.route.get("/config", config_get)
     ctx.route.post("/config", config_set)

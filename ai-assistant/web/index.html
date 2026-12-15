@@ -72,6 +72,16 @@
   .acct button{background:#2a2a3d;color:var(--fg);border:0;border-radius:6px;padding:4px 8px;font-size:11px;white-space:nowrap}
   .acct button.on{background:var(--ac);color:#fff}
   .acct-add{width:100%;background:#2a2a3d;color:var(--fg);border:1px solid #333;border-radius:8px;padding:8px;font-size:12px}
+  /* 文档管理 */
+  .doc{display:flex;align-items:center;gap:6px;background:var(--bg);border:1px solid #333;border-radius:8px;padding:8px;margin-bottom:6px;font-size:12px}
+  .doc .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .doc .ln{color:var(--mut);font-size:11px}
+  .doc button,#docBrowser button,#docEditor button{background:#2a2a3d;color:var(--fg);border:1px solid #333;border-radius:6px;padding:5px 9px;font-size:11px;white-space:nowrap}
+  #docBrowseList .item{display:flex;align-items:center;gap:8px;padding:8px;border-bottom:1px solid #20202c;font-size:12px;cursor:pointer}
+  #docBrowseList .item:last-child{border-bottom:0}
+  #docBrowseList .item.dir{color:var(--mut)}
+  #docBrowseList .item .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #docBrowseList .empty{padding:12px;color:var(--mut);text-align:center;font-size:12px}
   /* 脚本目录选择器 */
   .dirpick{display:flex;gap:8px;align-items:center}
   .dirpick .cur{flex:1;min-width:0;background:var(--bg);color:var(--fg);border:1px solid #333;border-radius:8px;padding:8px;font:12px monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -157,11 +167,32 @@
     <input id="cfg_max_tokens" placeholder="4096" spellcheck="false">
     <label>历史窗口轮数（更早的对话压成摘要，2~50）</label>
     <input id="cfg_history_turns" type="number" min="2" max="50" placeholder="6" spellcheck="false">
-    <label>文档内嵌模式（推荐：文档随提示词给出，不调工具、直接出结果）</label>
+    <label>文档内嵌模式（开启=文档全文随提示词给出；关闭=只给清单，模型按需 read_doc）</label>
     <select id="cfg_embed_docs">
-      <option value="true">开启（省额度，适合 GLM 等小模型）</option>
-      <option value="false">关闭（走工具调用，适合强推理模型）</option>
+      <option value="true">开启（文档全文进提示词）</option>
+      <option value="false">关闭（只给清单，按需读）</option>
     </select>
+    <label>系统提示词（可整体编辑；默认只有输出契约，其余自定）</label>
+    <textarea id="cfg_system_prompt" rows="5" spellcheck="false" style="width:100%;background:var(--bg);color:var(--fg);border:1px solid #333;border-radius:8px;padding:8px;font:12px/1.5 monospace"></textarea>
+    <label>参考文档（勾选的 vfs .md 会暴露给模型；不预设任何文档）</label>
+    <div id="docList"></div>
+    <div style="display:flex;gap:8px;margin-top:6px">
+      <button type="button" id="docAdd" class="acct-add" style="flex:1">＋ 从 vfs 添加文档</button>
+    </div>
+    <div id="docBrowser" style="display:none;border:1px solid #333;border-radius:8px;padding:8px;margin-top:6px">
+      <div class="nav" style="display:flex;align-items:center;gap:8px">
+        <button type="button" id="docUp">↑ 上级</button>
+        <span id="docPath" style="flex:1;font:12px monospace;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">/</span>
+      </div>
+      <div id="docBrowseList" style="max-height:180px;overflow:auto;margin-top:6px"></div>
+    </div>
+    <div id="docEditor" style="display:none;margin-top:6px">
+      <textarea id="docEditText" rows="10" spellcheck="false" style="width:100%;background:var(--bg);color:var(--fg);border:1px solid #333;border-radius:8px;padding:8px;font:12px/1.5 monospace"></textarea>
+      <div style="display:flex;gap:8px;margin-top:6px">
+        <button type="button" id="docEditSave" style="flex:1">保存</button>
+        <button type="button" id="docEditCancel" style="flex:1">取消</button>
+      </div>
+    </div>
     <label>开启思考</label>
     <select id="cfg_enable_thinking">
       <option value="false">关闭</option>
@@ -750,6 +781,7 @@ async function openSettings(){
   setVal('cfg_max_tokens', cfg.max_tokens || '4096');
   setVal('cfg_history_turns', cfg.history_turns || '6');
   setVal('cfg_embed_docs', String(cfg.embed_docs === undefined ? 'true' : cfg.embed_docs));
+  setVal('cfg_system_prompt', cfg.system_prompt || DEFAULT_SYSTEM_PROMPT);
   setVal('cfg_enable_thinking', String(cfg.enable_thinking || 'false'));
   setVal('cfg_strict_tools', String(cfg.strict_tools || 'true'));
   setVal('cfg_stream', String(cfg.stream === undefined ? 'true' : cfg.stream));
@@ -760,6 +792,7 @@ async function openSettings(){
   tip.textContent = accounts.length ? '' : '⚠ 还没有账户，请点「新增账户」填写 Token / Key，否则请求会失败。';
   mask.classList.add('show');
   syncViewport();
+  loadDocs();  // 异步刷新文档列表
 }
 function closeSettings(){ mask.classList.remove('show'); resetViewport(); }
 
@@ -785,6 +818,7 @@ document.getElementById('save').onclick = async ()=>{
     max_tokens: document.getElementById('cfg_max_tokens').value.trim(),
     history_turns: document.getElementById('cfg_history_turns').value.trim(),
     embed_docs: document.getElementById('cfg_embed_docs').value,
+    system_prompt: document.getElementById('cfg_system_prompt').value,
     enable_thinking: document.getElementById('cfg_enable_thinking').value,
     strict_tools: document.getElementById('cfg_strict_tools').value,
     stream: document.getElementById('cfg_stream').value,
@@ -801,6 +835,93 @@ document.getElementById('save').onclick = async ()=>{
   } else {
     tip.style.display = 'block'; tip.textContent = '保存失败';
   }
+};
+
+// ---- 文档管理：勾选 vfs 里的 .md 暴露给模型，可在线编辑 ----
+const DEFAULT_SYSTEM_PROMPT = '返回 JSON：{message, scripts:[{name, content}]}。只给脚本文件名和源码。';
+const $doc = function(id){ return document.getElementById(id); };
+let docEditing = '';   // 正在编辑的文档路径
+
+async function loadDocs(){
+  try {
+    const d = await api('docs');
+    renderDocs(d.docs || []);
+  } catch(e){ $doc('docList').innerHTML = '<div class="empty" style="color:var(--mut);font-size:12px">读取失败：'+e.message+'</div>'; }
+}
+function renderDocs(docs){
+  const box = $doc('docList');
+  box.innerHTML = '';
+  if (!docs.length){ box.innerHTML = '<div style="color:var(--mut);font-size:12px;padding:4px 0">（未勾选任何文档）</div>'; return; }
+  docs.forEach(function(d){
+    const row = document.createElement('div'); row.className = 'doc';
+    const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = d.name;
+    const ln = document.createElement('span'); ln.className = 'ln'; ln.textContent = (d.lines||0)+' 行';
+    const edit = document.createElement('button'); edit.type='button'; edit.textContent='编辑';
+    edit.onclick = function(){ openDocEdit(d.path, d.content || ''); };
+    const del = document.createElement('button'); del.type='button'; del.textContent='移除';
+    del.onclick = async function(){
+      try { await api('docs/remove', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({path:d.path})}); loadDocs(); }
+      catch(e){ tip.style.display='block'; tip.textContent='移除失败：'+e.message; }
+    };
+    row.appendChild(nm); row.appendChild(ln); row.appendChild(edit); row.appendChild(del);
+    box.appendChild(row);
+  });
+}
+function openDocEdit(path, content){
+  docEditing = path;
+  $doc('docEditText').value = content || '';
+  $doc('docEditor').style.display = 'block';
+  $doc('docBrowser').style.display = 'none';
+  setTimeout(function(){ $doc('docEditText').focus(); }, 50);
+}
+let docAt = '/';
+let docParent = '/';
+async function browseDocs(path){
+  try {
+    const d = await api('docs/browse?path=' + encodeURIComponent(path || '/'));
+    docAt = d.path || '/';
+    docParent = d.parent || '/';
+    $doc('docPath').textContent = docAt;
+    $doc('docUp').disabled = (docAt === '/');
+    const box = $doc('docBrowseList'); box.innerHTML = '';
+    (d.dirs || []).forEach(function(it){
+      const row = document.createElement('div'); row.className='item dir';
+      const nm=document.createElement('span'); nm.className='nm'; nm.textContent='📁 '+it.name;
+      row.appendChild(nm); row.onclick=function(){ browseDocs(it.path); }; box.appendChild(row);
+    });
+    (d.files || []).forEach(function(it){
+      const row = document.createElement('div'); row.className='item';
+      const nm=document.createElement('span'); nm.className='nm'; nm.textContent=it.name;
+      const add=document.createElement('button'); add.type='button'; add.textContent='添加';
+      add.onclick=async function(e){
+        e.stopPropagation();
+        try {
+          const r = await api('docs/add', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({path:it.path})});
+          if (!r.ok) throw new Error(r.error||'添加失败');
+          $doc('docBrowser').style.display='none'; loadDocs();
+        } catch(err){ tip.style.display='block'; tip.textContent='添加失败：'+err.message; }
+      };
+      row.appendChild(nm); row.appendChild(add); box.appendChild(row);
+    });
+    if (!(d.dirs||[]).length && !(d.files||[]).length){
+      box.innerHTML = '<div class="empty">（此目录没有子目录或 .md 文件）</div>';
+    }
+  } catch(e){ $doc('docBrowseList').innerHTML='<div class="empty">读取失败：'+e.message+'</div>'; }
+}
+$doc('docAdd').onclick = function(){
+  $doc('docEditor').style.display='none';
+  $doc('docBrowser').style.display = ($doc('docBrowser').style.display==='none' ? 'block' : 'none');
+  if ($doc('docBrowser').style.display==='block') browseDocs(docAt || '/');
+};
+$doc('docUp').onclick = function(){ browseDocs(docParent); };
+$doc('docEditCancel').onclick = function(){ $doc('docEditor').style.display='none'; docEditing=''; };
+$doc('docEditSave').onclick = async function(){
+  if (!docEditing) return;
+  try {
+    const r = await api('docs/save', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({path:docEditing, content:$doc('docEditText').value})});
+    if (!r.ok) throw new Error(r.error||'保存失败');
+    $doc('docEditor').style.display='none'; docEditing=''; loadDocs();
+  } catch(e){ tip.style.display='block'; tip.textContent='保存文档失败：'+e.message; }
 };
 
 // 启动：恢复会话列表（自动打开最近一条），未配 key 时给提示

@@ -303,6 +303,9 @@ def state():
     }
 
 
+SERVICE = "repl.run"
+
+
 def setup(ctx):
     _setup_ns(ctx)
     ctx.route.post("/eval", run)
@@ -310,4 +313,7 @@ def setup(ctx):
     ctx.route.post("/browse", browse)
     ctx.route.post("/reset", reset)
     ctx.route.get("/state", state)
-    ctx.log.info("REPL 就绪：POST /eval {code} / POST /run {path} / POST /browse {path} / POST /reset / GET /state")
+    # 对外暴露跨扩展服务：契约见 SERVICE.md（由顶部 service-api 围栏生成）。
+    # 不注册这里，其它扩展 ctx.use("repl.run") 只会拿到 ServiceNotFound。
+    ctx.service.provide(SERVICE, {"run_file": run_file, "run": run})
+    ctx.log.info("REPL 就绪：POST /eval {code} / POST /run {path} / POST /browse {path} / POST /reset / GET /state；服务 " + SERVICE)

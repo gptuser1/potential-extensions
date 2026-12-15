@@ -1,0 +1,20 @@
+{
+  "id": "core-backup",
+  "name": "备份与恢复",
+  "version": "0.1.0",
+  "entry": "main",
+  "type": "core",
+  "description": "内核级扩展：全量备份、整份恢复与换机迁移",
+  "permissions": [],
+  "kernel": [
+    "backup"
+  ],
+  "settings": {
+    "id": "backup",
+    "title": "备份与恢复",
+    "icon": "⤓",
+    "note": "全量备份、整份恢复、换机迁移",
+    "web": "web/settings.html",
+    "order": 20
+  }
+}

@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<script>window.__noSwipeNav = true;</script>
+<link rel="stylesheet" href="/shell/ui.css">
+<style>
+  html,body{background:var(--panel)}
+  body.slotpage{padding:0 16px calc(20px + env(safe-area-inset-bottom))}
+  .sacts input[type=file]{display:none}
+</style>
+</head><body class="slotpage">
+<div id="root">
+  <div class="sh"><span>全量备份</span><em>整份替换</em></div>
+  <div class="srow bkbox">
+    <div class="shd"><b>备份文件</b><span>迁移 / 换机</span></div>
+    <div class="smeta">扩展代码 + 数据 + 桌面布局 + 共享存储</div>
+    <div class="sacts">
+      <button id="mkBtn" onclick="makeBackup()">生成备份</button>
+    </div>
+    <div class="snote" id="mkOut"></div>
+  </div>
+  <div class="sh"><span>整份恢复</span><em>破坏性操作</em></div>
+  <div class="srow">
+    <div class="smeta">恢复会停掉全部扩展并整份替换，当前内容不再保留；备份落在 plugins 同级的 backups/ 目录，可在文件管理器里取走。</div>
+    <div class="sacts">
+      <input type="file" id="bkFile" accept=".zip,application/zip" onchange="onPick(this)">
+      <button id="rsBtn" onclick="pickRestore()">从备份恢复</button>
+    </div>
+    <div class="snote" id="rsOut"></div>
+  </div>
+  <div class="snote">备份/恢复都在后台执行，耗时取决于扩展与数据体积。</div>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
+  ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+let pollTimer = null;
+
+function toast(msg, ms){
+  if(window.parent && typeof window.parent.toast === 'function'){
+    try { window.parent.toast(msg, ms || 2200); return; } catch(_){}
+  }
+  const t = $('toast');
+  if(!t) return;
+  t.textContent = msg;
+  t.classList.add('on');
+  clearTimeout(t._h);
+  t._h = setTimeout(() => t.classList.remove('on'), ms || 2200);
+}
+async function jget(url){
+  const r = await fetch(url, {cache: 'no-store'});
+  return await r.json();
+}
+async function jpost(url, body){
+  const r = await fetch(url, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(body || {}),
+  });
+  return await r.json();
+}
+function fmt(n){
+  n = Number(n) || 0;
+  if(n < 1024) return n + ' B';
+  if(n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+  return (n / 1048576).toFixed(1) + ' MB';
+}
+function notifyParent(){
+  if(window.parent && typeof window.parent.manageLoad === 'function'){
+    setTimeout(() => {
+      try { window.parent.manageLoad(); } catch(_){}
+    }, 800);
+  }
+}
+
+async function makeBackup(){
+  const btn = $('mkBtn');
+  if(btn) btn.disabled = true;
+  if(pollTimer){ clearTimeout(pollTimer); pollTimer = null; }
+  $('mkOut').textContent = '正在生成备份…';
+  try{
+    const d = await jpost('/ext/core-backup/api/create', {});
+    if(!d || !d.ok){
+      if(d && d.busy){ $('mkOut').textContent = '已有任务在进行中，请稍候'; if(btn) btn.disabled = false; return; }
+      throw new Error((d && d.error) || '备份失败');
+    }
+    pollCreate(d.job && d.job.id);
+  }catch(e){
+    $('mkOut').textContent = '备份失败：' + e.message;
+    if(btn) btn.disabled = false;
+  }
+}
+
+async function pollCreate(jobId){
+  let st = null;
+  try{ st = await jget('/ext/core-backup/api/state'); }catch(e){
+    $('mkOut').textContent = '状态读取失败：' + e.message;
+    $('mkBtn').disabled = false;
+    return;
+  }
+  const job = st && st.job;
+  if(job && job.id === jobId && job.state === 'done'){
+    const r = job.result || {};
+    if(r.ok === false){
+      $('mkOut').innerHTML = '<span class="err">' + esc(r.error || '备份失败') + '</span>';
+    }else{
+      $('mkOut').innerHTML = `已生成 ${esc(r.path)}<br>${fmt(r.bytes)} · ${r.files} 个文件`;
+      toast(`备份已生成（${(r.exts || []).length} 个扩展）`, 2600);
+    }
+    $('mkBtn').disabled = false;
+    return;
+  }
+  if(job && job.id === jobId && job.state === 'error'){
+    $('mkOut').innerHTML = '<span class="err">' + esc(job.error || '备份失败') + '</span>';
+    $('mkBtn').disabled = false;
+    return;
+  }
+  pollTimer = setTimeout(() => pollCreate(jobId), 800);
+}
+
+function pickRestore(){
+  const btn = $('rsBtn');
+  if(btn) btn.disabled = true;
+  const input = $('bkFile');
+  if(input) input.click();
+  else { if(btn) btn.disabled = false; toast('当前环境不支持文件选择'); }
+  if(btn) setTimeout(() => { btn.disabled = false; }, 1000);
+}
+
+async function onPick(input){
+  const f = input.files && input.files[0];
+  input.value = '';
+  if(!f) return;
+  if(!confirm('从「' + f.name + '」整份恢复？\n\n全部扩展会停掉，当前内容整份替换且不再保留。')) return;
+  const btn = $('rsBtn');
+  if(btn) btn.disabled = true;
+  $('rsOut').textContent = '正在上传备份…';
+  try{
+    const buf = await f.arrayBuffer();
+    const r = await fetch('/ext/core-backup/api/restore', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/zip', 'X-Filename': f.name},
+      body: buf,
+    });
+    const d = await r.json();
+    if(!d || !d.ok) throw new Error((d && d.error) || '恢复失败');
+    $('rsOut').textContent = '正在恢复，扩展会重启，请稍候…';
+    pollRestore(Number(d.baseline) || 0, Date.now() + 90000);
+  }catch(e){
+    $('rsOut').innerHTML = '<span class="err">恢复失败：' + esc(e.message) + '</span>';
+    if(btn) btn.disabled = false;
+  }
+}
+
+// 恢复会重载 core-backup 自身：轮询期间扩展可能短暂 404/503，吞掉继续等；
+// 结果从内核 facade 的 last_restore 里按 seq 取回。
+async function pollRestore(baseline, deadline){
+  let st = null;
+  try{ st = await jget('/ext/core-backup/api/state'); }catch(e){ st = null; }
+  const last = st && st.restore;
+  if(last && Number(last.seq || 0) > baseline){
+    if(last.ok){
+      const msg = last.message || `已恢复备份（加载 ${last.loaded || 0} 个扩展）`;
+      $('rsOut').textContent = msg;
+      toast(msg, 3200);
+      notifyParent();
+    }else{
+      $('rsOut').innerHTML = '<span class="err">恢复失败：' + esc(last.error || '未知原因') + '</span>';
+    }
+    const btn = $('rsBtn');
+    if(btn) btn.disabled = false;
+    return;
+  }
+  if(Date.now() > deadline){
+    $('rsOut').innerHTML = '<span class="err">恢复超时：请到管理页刷新查看结果</span>';
+    const btn = $('rsBtn');
+    if(btn) btn.disabled = false;
+    return;
+  }
+  setTimeout(() => pollRestore(baseline, deadline), 1000);
+}
+
+window.addEventListener('load', () => {});
+</script>
+</body></html>

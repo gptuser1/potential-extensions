@@ -441,6 +441,20 @@
         "main.py",
         "web/settings.html"
       ]
+    },
+    {
+      "id": "core-backup",
+      "name": "备份与恢复",
+      "version": "0.1.0",
+      "description": "内核级扩展：全量备份、整份恢复与换机迁移",
+      "color": "#4C8DFF",
+      "permissions": [],
+      "path": "core-backup",
+      "files": [
+        "manifest.json",
+        "main.py",
+        "web/settings.html"
+      ]
     }
   ]
 }

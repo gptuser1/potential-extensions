@@ -1,10 +1,11 @@
 {
   "id": "gh-mirror-bench",
   "name": "GitHub 镜像测速",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "entry": "main",
   "permissions": [
-    "net"
+    "net",
+    "service"
   ],
   "web": "web/index.html",
   "icon": "icon.svg",

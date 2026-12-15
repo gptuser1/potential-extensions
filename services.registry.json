@@ -2,6 +2,28 @@
   "schema": 1,
   "services": [
     {
+      "service": "gh-mirror-bench.mirror",
+      "ext": "gh-mirror-bench",
+      "summary": "返回最近一次真实 HTTP 测速选出的最优 GitHub 镜像前缀，供内核扩展下载器弱依赖使用",
+      "stability": "beta",
+      "permissions": {
+        "provider": [
+          "service"
+        ],
+        "caller": [
+          "service"
+        ]
+      },
+      "methods": [
+        {
+          "name": "best",
+          "signature": "best() -> dict",
+          "params": []
+        }
+      ],
+      "http_routes": []
+    },
+    {
       "service": "matplotlib-plot.draw",
       "ext": "matplotlib-plot",
       "summary": "把一组 X/Y 数字用 Agg 后端画成折线图，同步返回 base64 PNG",

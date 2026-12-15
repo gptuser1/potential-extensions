@@ -14,6 +14,34 @@
 
 中间数据只有字节计数和时间戳，不写 ctx.fs / ctx.cache / 临时文件。
 两个阶段分成两个接口，各自都留足 5 秒看门狗余量。
+
+测速完成后把最优镜像前缀记进自己的 kv，并以 gh-mirror-bench.mirror 服务对外
+提供 best()，供内核扩展下载器弱依赖使用（扩展没装/没测过时下载照常走内置线路）。
+★ 对外契约见 SERVICE.md（由下方 service-api 围栏块自动生成）★
+
+.. service-api:: gh-mirror-bench.mirror
+   service: gh-mirror-bench.mirror
+   stability: beta
+   summary: 返回最近一次真实 HTTP 测速选出的最优 GitHub 镜像前缀，供内核扩展下载器弱依赖使用
+   permissions: {provider: [service], caller: [service]}
+   methods:
+     - name: best
+       signature: "best() -> dict"
+       desc: 返回当前缓存的最优镜像前缀；从未测速或缓存超过 BEST_MAX_AGE 时返回 ok=false，调用方应退回内置线路。
+       params: []
+       returns:
+         success: {example: {ok: true, mirror: "https://ghfast.top/", eq: 0.412, at: 1760000000, age: 120}, notes: ["mirror 以 / 结尾，拼在完整 GitHub URL 前", "eq 为 512KiB 等效耗时（秒），越小越好", "at/age 用于判断是否新鲜"]}
+         failure: {raises: false, example: {ok: false, reason: "no-record"}}
+       constraints: ["只读内存缓存，不触发测速", "缓存超过 6 小时自动失效", "5s 看门狗内完成"]
+   side_effects: {kv: "读取本扩展写入的 best 记录"}
+   example: |
+     # 内核 repo.py：弱依赖，拿不到就走内置线路
+     svc = service.optional()
+     if svc:
+         res = svc.call("gh-mirror-bench.mirror", "best")
+         if res.get("ok"):
+             url = res["mirror"] + raw_url
+.. end-service-api::
 """
 
 import json
@@ -43,6 +71,11 @@ BENCH_LIMIT = 12
 
 MAX_TARGETS = 200
 POOL_TIMEOUT = 4
+
+# 最优镜像缓存：只记前缀 + 时间戳，写本扩展私有 kv，不碰 fs/cache/临时文件。
+BEST_KEY = "best"
+BEST_MAX_AGE = 6 * 3600          # 超过 6 小时的测速结果视为过期
+SERVICE = "gh-mirror-bench.mirror"
 
 # 已知坏节点，与 gh-clone.sh 的排除项一致
 EXCLUDED = ("gh.bytes.dpdns.org",)
@@ -281,6 +314,40 @@ def _clean_targets(value):
     return out[:MAX_TARGETS]
 
 
+def _remember_best(ctx, results):
+    """把阶段二排名第一的可用镜像记进私有 kv；没有可用项则不动旧记录。"""
+    for item in results:
+        if not item.get("ok") or not item.get("mirror"):
+            continue
+        ctx.kv.set(BEST_KEY, {
+            "mirror": item["mirror"],
+            "eq": item.get("eq"),
+            "at": int(time.time()),
+        })
+        return
+
+
+def _read_best(ctx):
+    """读缓存；无记录/字段异常/超期都归一成 {ok:false}，不让调用方拿到脏数据。"""
+    rec = ctx.kv.get(BEST_KEY)
+    if not isinstance(rec, dict):
+        return {"ok": False, "reason": "no-record"}
+    mirror = rec.get("mirror")
+    at = rec.get("at")
+    if not isinstance(mirror, str) or not mirror or not isinstance(at, (int, float)):
+        return {"ok": False, "reason": "no-record"}
+    age = max(0, int(time.time() - at))
+    if age > BEST_MAX_AGE:
+        return {"ok": False, "reason": "stale", "age": age}
+    return {
+        "ok": True,
+        "mirror": mirror,
+        "eq": rec.get("eq"),
+        "at": int(at),
+        "age": age,
+    }
+
+
 def setup(ctx):
     def state():
         return {
@@ -289,6 +356,7 @@ def setup(ctx):
             "target": TARGET,
             "sample": SAMPLE,
             "limit": BENCH_LIMIT,
+            "best": _read_best(ctx),
         }
 
     def nodes(url=""):
@@ -322,9 +390,14 @@ def setup(ctx):
         for mirror in pending:
             done.append({"mirror": mirror, "ok": False, "error": "超时未完成"})
         done.sort(key=lambda item: (not item["ok"], item.get("eq", 99)))
-        return {"ok": True, "results": done}
+        _remember_best(ctx, done)
+        return {"ok": True, "results": done, "best": _read_best(ctx)}
 
     ctx.route.get("/state", state)
     ctx.route.post("/nodes", nodes)
     ctx.route.post("/probe", probe)
     ctx.route.post("/bench", bench)
+    # 对外服务：契约见 SERVICE.md（由顶部 service-api 围栏块生成）。
+    # 不注册这里，内核 repo.py 用 service.optional() 取到的就是 None，静默降级。
+    ctx.service.provide(SERVICE, {"best": lambda: _read_best(ctx)})
+    ctx.log.info("GitHub 镜像测速就绪；服务 " + SERVICE + " 提供 best()")

@@ -4,8 +4,15 @@
 
 | 服务 | 稳定性 | 方法 | 说明 |
 |---|---|---|---|
+| `gh-mirror-bench.mirror` | beta | `best` | 返回最近一次真实 HTTP 测速选出的最优 GitHub 镜像前缀，供内核扩展下载器弱依赖使用 |
 | `matplotlib-plot.draw` | stable | `draw` | 把一组 X/Y 数字用 Agg 后端画成折线图，同步返回 base64 PNG |
 | `repl.run` | stable | `run_file`、`run` | 端内 Python 脚本/片段执行服务，复用持久命名空间 |
+
+## `gh-mirror-bench.mirror`
+
+返回最近一次真实 HTTP 测速选出的最优 GitHub 镜像前缀，供内核扩展下载器弱依赖使用
+
+### `best() -> dict`
 
 ## `matplotlib-plot.draw`
 

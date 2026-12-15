@@ -1,0 +1,20 @@
+{
+  "id": "core-pkg",
+  "name": "运行时包",
+  "version": "0.1.0",
+  "entry": "main",
+  "type": "core",
+  "description": "内核级扩展：运行时 Python 包安装、移除、诊断与下载源管理",
+  "permissions": [],
+  "kernel": [
+    "pkg"
+  ],
+  "settings": {
+    "id": "pkgs",
+    "title": "运行时包",
+    "icon": "◈",
+    "note": "不重编译 APK 安装 Python 包（实验性）",
+    "web": "web/settings.html",
+    "order": 30
+  }
+}

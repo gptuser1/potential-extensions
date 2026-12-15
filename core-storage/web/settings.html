@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<script>window.__noSwipeNav = true;</script>
+<link rel="stylesheet" href="/shell/ui.css">
+<style>
+  html,body{background:var(--panel)}
+  body.slotpage{padding:0 16px calc(20px + env(safe-area-inset-bottom))}
+</style>
+</head><body class="slotpage">
+<div id="root"><div class="snote">统计中…</div></div>
+<div class="toast" id="toast"></div>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
+  ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function jsq(s){ return "'" + String(s).split("'").join("\\'")
+  .replace(/"/g,'&quot;').replace(/</g,'&lt;') + "'" }
+
+function fmt(n){
+  n = Number(n) || 0;
+  if(n < 1024) return n + ' B';
+  const u = ['KB','MB','GB','TB'];
+  let i = -1;
+  do { n /= 1024; i++; } while(n >= 1024 && i < u.length - 1);
+  return (n >= 10 ? n.toFixed(0) : n.toFixed(1)) + ' ' + u[i];
+}
+
+function toast(msg, ms){
+  if(window.parent && typeof window.parent.toast === 'function'){
+    try { window.parent.toast(msg, ms || 2200); return; } catch(_){}
+  }
+  const t = $('toast');
+  if(!t) return;
+  t.textContent = msg;
+  t.classList.add('on');
+  clearTimeout(t._h);
+  t._h = setTimeout(() => t.classList.remove('on'), ms || 2200);
+}
+async function api(path, opts = {}){
+  const r = await fetch(path, {cache:'no-store', ...opts});
+  const ct = r.headers.get('content-type') || '';
+  if(ct.includes('json')) return await r.json();
+  const text = await r.text();
+  throw new Error(text.slice(0, 200) || ('HTTP ' + r.status));
+}
+async function post(url, payload){
+  return api(url, {method:'POST', body: JSON.stringify(payload || {})});
+}
+function notifyParent(){
+  if(window.parent && typeof window.parent.load === 'function'){
+    try { window.parent.load(); } catch(_){}
+  }
+}
+
+/** 破坏性操作要点两下：第一次只把按钮文字换成确认语，3.5 秒内再点才执行。 */
+function confirmAct(btn, label, fn){
+  if(btn.dataset.armed === '1'){
+    btn.dataset.armed = '';
+    btn.disabled = true;
+    fn();
+    return;
+  }
+  btn.dataset.armed = '1';
+  btn.dataset.old = btn.textContent;
+  btn.dataset.cls = btn.className;
+  btn.textContent = label;
+  btn.className = 'danger';
+  clearTimeout(btn._t);
+  btn._t = setTimeout(() => {
+    if(btn.dataset.armed !== '1') return;
+    btn.dataset.armed = '';
+    btn.textContent = btn.dataset.old;
+    btn.className = btn.dataset.cls;
+  }, 3500);
+}
+
+const API = '/ext/core-storage/api';
+
+async function load(){
+  const el = $('#root');
+  el.innerHTML = '<div class="snote">统计中…</div>';
+  try{
+    const d = await api(API + '/overview');
+    if(d && d.ok === false) throw new Error(d.error || '读取失败');
+    renderStore(d);
+  }catch(e){
+    el.innerHTML = '<div class="snote">读取失败：' + esc(e.message) + '</div>';
+  }
+}
+
+function crow(title, bytes, note, code){
+  return `<div class="srow">
+    <div class="shd"><b>${title}</b><span>${fmt(bytes)}</span></div>
+    <div class="smeta">${esc(note)}</div>
+    <div class="sacts"><button class="ghost"
+      onclick="confirmAct(this,'确认清理',() => ${code})">清理</button></div>
+  </div>`;
+}
+
+function nrow(title, bytes, note){
+  return `<div class="srow">
+    <div class="shd"><b>${title}</b><span>${fmt(bytes)}</span></div>
+    <div class="smeta">${note}</div>
+  </div>`;
+}
+
+function renderStore(d){
+  const exts = d.exts || [];
+  const parts = d.parts || {};
+  const max = Math.max(1, ...exts.map(e => e.total));
+  const cacheAll = exts.reduce((a, e) => a + e.cache, 0);
+  const orphanBytes = (d.orphans || []).reduce((a, o) => a + o.bytes, 0);
+  const rt = d.runtime || {};
+  const pkgs = rt.packages || [];
+  const pkgLines = pkgs.map(p =>
+    `${esc(p.name)} ${esc(p.version)} · ${fmt(p.bytes)}`).join('<br>');
+  const pkgDetail = pkgs.length
+    ? `<details style="margin-top:6px"><summary style="cursor:pointer">${pkgs.length} 个包 · 按占用排序</summary>
+       <div style="margin-top:6px">${pkgLines}</div></details>`
+    : '';
+
+  const rows = exts.length ? exts.map(e => {
+    const line = [`代码 ${fmt(e.code)}`];
+    if(e.data) line.push(`数据 ${fmt(e.data)}`);
+    if(e.log) line.push(`日志 ${fmt(e.log)}`);
+
+    const inner = [];
+    if(e.kv) inner.push(`kv ${fmt(e.kv)}`);
+    if(e.db) inner.push(`db ${fmt(e.db)}`);
+    if(e.files) inner.push(`files ${fmt(e.files)}`);
+    if(e.cache) inner.push(`cache ${fmt(e.cache)}`);
+
+    return `<div class="srow">
+      <div class="shd"><b>${esc(e.name)}</b><span>${fmt(e.total)}</span></div>
+      <div class="smeta">${line.join(' · ')}</div>
+      ${inner.length ? `<div class="smeta">其中 ${inner.join(' · ')}</div>` : ''}
+      <div class="sbar"><i style="width:${Math.max(2, Math.round(e.total / max * 100))}%"></i></div>
+      <div class="sacts">
+        <button onclick="confirmAct(this,'确认清理',() => act(${jsq(e.id)},'cache',this))"
+          ${e.cache ? '' : 'disabled'}>清缓存</button>
+        <button class="danger"
+          onclick="confirmAct(this,'确认清空',() => act(${jsq(e.id)},'data',this))"
+          ${e.data ? '' : 'disabled'}>清数据</button>
+        <button class="ghost"
+          onclick="confirmAct(this,'确认删除',() => delExt(${jsq(e.id)}))">删除</button>
+      </div>
+    </div>`;
+  }).join('') : '<div class="snote">还没有扩展。</div>';
+
+  const clean = [];
+  if(parts.pkgCache) clean.push(crow('运行时下载缓存', parts.pkgCache,
+    'pip 下载的 wheel、staging 与安装日志；可重新下载，不影响已安装的包',
+    "wipe('pkgCache', this)"));
+  if(parts.appCache) clean.push(crow('应用缓存', parts.appCache,
+    'App cacheDir 中的系统 / 运行时可再生缓存', "wipe('appCache', this)"));
+  if(cacheAll) clean.push(crow('扩展缓存', cacheAll, '各扩展 cache/ 中的可再生文件', "wipe('caches', this)"));
+  if(d.webview && d.webview.bytes) clean.push(crow('WebView 缓存', d.webview.bytes,
+    (d.webview.over200MB ? '超过 200 MB，建议清理 · ' : '') +
+    '位于 app_webview，属于系统缓存 · HTTP / Code Cache / DOM Storage / IndexedDB / Cookie',
+    "clearWebview(this)"));
+  if(d.tmp && d.tmp.bytes) clean.push(crow('临时文件', d.tmp.bytes, '导入 zip 的解压残留，启动时自动清理', "wipe('tmp', this)"));
+  if(d.backup && d.backup.count) clean.push(crow('安装备份', d.backup.bytes,
+    `${d.backup.count} 个文件 · 每个扩展保留最近 10 次`, "wipe('backups', this)"));
+  if(d.orphans && d.orphans.length) clean.push(crow('残留数据', orphanBytes,
+    `${d.orphans.map(o => o.id).join('、')} 没有对应的扩展代码`, "wipe('orphans', this)"));
+  if(parts.logs) clean.push(crow('日志', parts.logs, '每个文件上限 256 KB，超出自动砍半', "wipe('logs', this)"));
+
+  const keep = [];
+  if(parts.pkgSite){
+    keep.push(nrow('运行时包', parts.pkgSite,
+      `filesDir/pkg/site（含 site.prev）；删除包才会释放${pkgDetail}`));
+  }
+  if(parts.chaquopy){
+    keep.push(nrow('Python 运行时', parts.chaquopy,
+      'filesDir/chaquopy 下的 stdlib / 字节码 / AssetFinder，不在 APK 统计内'));
+  }
+  const dataKeep = (parts.data || 0) + (parts.store || 0) + (parts.filesOther || 0);
+  if(dataKeep){
+    keep.push(nrow('扩展数据', dataKeep,
+      '各扩展 kv / db / files，以及 filesDir 根下的配置与杂项'));
+  }
+  const systemKeep = (parts.system || 0) + (parts.externalOther || 0);
+  if(systemKeep){
+    keep.push(nrow('系统 / 其它', systemKeep,
+      'databases、shared_prefs、no_backup、code_cache 与外部 files 等'));
+  }
+
+  const p = d.paths || {};
+  const paths = [
+    ['代码', p.plugins], ['数据', p.extdata], ['日志', p.logs], ['临时', p.tmp], ['备份', p.backups],
+    ['运行时包', p.pkg], ['App 缓存', p.cache], ['Python', p.python], ['外部', p.external],
+  ].filter(x => x[1]).map(([k, v]) => `${k}  ${esc(v)}`).join('<br>');
+
+  const disk = d.disk && d.disk.free ? `可用 ${fmt(d.disk.free)} / 共 ${fmt(d.disk.total)}` : '';
+  const cleanBytes = (d.clean || {}).bytes || 0;
+  const keepBytes = (d.keep || {}).bytes || 0;
+
+  $('#root').innerHTML = `
+    <div class="stot"><b>${fmt(d.total)}</b><span>可清理 ${fmt(cleanBytes)} · 不可清理 ${fmt(keepBytes)}<br>${disk}</span></div>
+    <div class="sparts">
+      <span>代码 ${fmt(parts.code)}</span>
+      <span>数据 ${fmt(parts.data)}</span>
+      <span>运行时包 ${fmt(parts.pkgSite)}</span>
+      <span>运行时缓存 ${fmt(parts.pkgCache)}</span>
+      <span>Python ${fmt(parts.chaquopy)}</span>
+      <span>应用缓存 ${fmt(parts.appCache)}</span>
+      <span>日志 ${fmt(parts.logs)}</span>
+      <span>备份 ${fmt(parts.backup)}</span>
+      <span>临时 ${fmt(parts.tmp)}</span>
+      <span>共享 ${fmt(parts.store)}</span>
+      <span>WebView ${fmt(parts.webview)}</span>
+      <span>其它 ${fmt((parts.filesOther || 0) + (parts.pkgMeta || 0) + (parts.system || 0) + (parts.externalOther || 0))}</span>
+    </div>
+    <div class="sh"><span>扩展</span><em>危险操作需二次确认</em></div>
+    ${rows}
+    <div class="sh"><span>可清理</span><em>${clean.length ? '' : '暂无'}</em></div>
+    ${clean.join('')}
+    <div class="sh"><span>不可清理</span><em>删除包 / 扩展或清数据才会释放</em></div>
+    ${keep.length ? keep.join('') : '<div class="snote">暂无。</div>'}
+    <div class="sh"><span>位置</span></div>
+    <div class="snote"><code>${paths}</code></div>
+    <div class="snote">清数据会删除 kv.json、data.sqlite3、files/ 与 cache/，保留代码；
+      清缓存只删 cache/；删除扩展默认保留数据，可在「残留数据」中彻底清除。
+      运行时包的 site/ 不在清理范围，卸载对应包后才会释放。</div>
+  `;
+}
+
+async function act(id, what, btn){
+  try{
+    const d = await post(`/api/exts/${id}/${what === 'cache' ? 'clear-cache' : 'clear-data'}`, {});
+    if(!d.ok){ toast(d.error || '清理失败', 3200); return; }
+    toast(what === 'data'
+      ? `已清空数据，释放 ${fmt(d.freed)} · 扩展已停止`
+      : `已清缓存，释放 ${fmt(d.freed)}`, 2600);
+    await load();
+    notifyParent();
+  }catch(e){ toast('清理失败：' + e.message, 3200); }
+  finally{ btn && (btn.disabled = false); }
+}
+
+async function wipe(what, btn){
+  btn && (btn.disabled = true);
+  try{
+    const d = await post(API + '/clear', {what});
+    if(!d.ok){ toast(d.error || '清理失败', 3200); return; }
+    toast(`已清理${d.what || ''}，释放 ${fmt(d.freed)}`, 2400);
+    await load();
+    notifyParent();
+  }catch(e){ toast('清理失败：' + e.message, 3200); }
+  finally{ btn && (btn.disabled = false); }
+}
+
+async function delExt(id){
+  try{
+    const d = await api(`/api/exts/${id}?keepData=1`, {method: 'DELETE'});
+    if(!d.ok){ toast(d.error || '删除失败', 3200); return; }
+    toast(`已删除 ${id}，数据保留在「残留数据」中`, 3200);
+    await load();
+    notifyParent();
+  }catch(e){ toast('删除失败：' + e.message, 3200); }
+}
+
+function clearWebview(btn){
+  const S = window.parent && window.parent.Shell;
+  const caps = window.parent && window.parent.__hostCaps;
+  const ok = (caps && ('clearWebCache' in caps))
+    ? !!caps.clearWebCache
+    : !!(S && typeof S.clearWebCache === 'function');
+  if(!ok){ toast('当前环境没有 WebView 缓存可清', 2800); return; }
+  if(btn) btn.disabled = true;
+  toast('正在清理 WebView 缓存…', 3000);
+  try{ S.clearWebCache(); }
+  catch(e){ toast('清理失败：' + e.message, 3600); if(btn) btn.disabled = false; }
+}
+
+window.addEventListener('load', load);
+window.__onShow = load;
+</script>
+</body></html>

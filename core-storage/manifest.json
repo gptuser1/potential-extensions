@@ -1,0 +1,20 @@
+{
+  "id": "core-storage",
+  "name": "存储",
+  "version": "0.1.0",
+  "entry": "main",
+  "type": "core",
+  "description": "内核级扩展：磁盘占用统计与缓存、残留数据清理",
+  "permissions": [],
+  "kernel": [
+    "storage"
+  ],
+  "settings": {
+    "id": "store",
+    "title": "存储",
+    "icon": "▤",
+    "note": "代码、数据、日志与缓存占用",
+    "web": "web/settings.html",
+    "order": 40
+  }
+}

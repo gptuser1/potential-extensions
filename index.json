@@ -455,6 +455,34 @@
         "main.py",
         "web/settings.html"
       ]
+    },
+    {
+      "id": "core-pkg",
+      "name": "运行时包",
+      "version": "0.1.0",
+      "description": "内核级扩展：运行时 Python 包安装、移除、诊断与下载源管理",
+      "color": "#4C8DFF",
+      "permissions": [],
+      "path": "core-pkg",
+      "files": [
+        "manifest.json",
+        "main.py",
+        "web/settings.html"
+      ]
+    },
+    {
+      "id": "core-storage",
+      "name": "存储",
+      "version": "0.1.0",
+      "description": "内核级扩展：磁盘占用统计与缓存、残留数据清理",
+      "color": "#4C8DFF",
+      "permissions": [],
+      "path": "core-storage",
+      "files": [
+        "manifest.json",
+        "main.py",
+        "web/settings.html"
+      ]
     }
   ]
 }

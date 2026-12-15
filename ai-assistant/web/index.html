@@ -45,6 +45,16 @@
   #save{background:var(--ac);color:#fff}
   #cancel{background:#2a2a3d;color:var(--fg)}
   #tip{font-size:12px;color:#ffcf8f;margin-top:10px;display:none}
+  /* 账户管理 */
+  #acctList{margin:4px 0}
+  .acct{display:flex;align-items:center;gap:6px;background:var(--bg);border:1px solid #333;border-radius:8px;padding:8px;margin-bottom:6px;font-size:12px}
+  .acct.active{border-color:var(--ac)}
+  .acct .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .acct .pv{color:var(--mut);font-size:11px}
+  .acct .tag{color:var(--ac);font-size:11px}
+  .acct button{background:#2a2a3d;color:var(--fg);border:0;border-radius:6px;padding:4px 8px;font-size:11px;white-space:nowrap}
+  .acct button.on{background:var(--ac);color:#fff}
+  .acct-add{width:100%;background:#2a2a3d;color:var(--fg);border:1px solid #333;border-radius:8px;padding:8px;font-size:12px}
   /* 脚本目录选择器 */
   .dirpick{display:flex;gap:8px;align-items:center}
   .dirpick .cur{flex:1;min-width:0;background:var(--bg);color:var(--fg);border:1px solid #333;border-radius:8px;padding:8px;font:12px monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -95,24 +105,37 @@
 <div id="mask">
   <div id="panel">
     <h3>AI 助手设置</h3>
-    <label>供应商</label>
-    <select id="cfg_provider">
-      <option value="cloudflare" selected>Cloudflare Workers AI</option>
-      <option value="openai">OpenAI 兼容（硅基流动等）</option>
-    </select>
-    <div id="cfg_openai_fields">
-      <label>Base URL</label>
-      <input id="cfg_base_url" placeholder="https://api.siliconflow.cn/v1">
+    <label>账户（点「主用」切换，服务用当前主用账户发起）</label>
+    <div id="acctList"></div>
+    <button type="button" id="acctAdd" class="acct-add">＋ 新增账户</button>
+    <div id="acctForm" style="display:none;border:1px solid #333;border-radius:8px;padding:10px;margin-top:8px">
+      <label>账户名称</label>
+      <input id="acct_name" placeholder="如：我的 Cloudflare">
+      <label>供应商</label>
+      <select id="acct_provider">
+        <option value="cloudflare">Cloudflare Workers AI</option>
+        <option value="openai">OpenAI 兼容（硅基流动等）</option>
+      </select>
+      <div id="acct_cf_fields">
+        <label>Account ID</label>
+        <input id="acct_account_id" placeholder="32 位账户 ID" spellcheck="false">
+      </div>
+      <div id="acct_openai_fields" style="display:none">
+        <label>Base URL</label>
+        <input id="acct_base_url" placeholder="https://api.siliconflow.cn/v1">
+      </div>
+      <label id="acct_key_label">API Token</label>
+      <input id="acct_key" type="password" placeholder="cfut_…">
+      <div class="hint" style="margin:4px 0">留空表示不改动已有密钥（编辑时）。</div>
+      <div class="row" style="margin-top:10px">
+        <button type="button" id="acct_cancel">取消</button>
+        <button type="button" id="acct_save">保存账户</button>
+      </div>
     </div>
-    <div id="cfg_cf_fields" style="display:none">
-      <label>Account ID</label>
-      <input id="cfg_cf_account_id" placeholder="32 位账户 ID" spellcheck="false">
-      <p class="hint" style="margin:4px 0">用官网 OpenAI 兼容端点时：供应商选「OpenAI 兼容」，Base URL 填 …/ai/v1。</p>
-    </div>
-    <label>API Key / Token</label>
-    <input id="cfg_api_key" type="password" placeholder="sk-… 或 cfut_…">
     <label>模型</label>
-    <input id="cfg_model" placeholder="Qwen/Qwen3-8B">
+    <select id="cfg_model_select"></select>
+    <input id="cfg_model_custom" placeholder="自定义模型 ID" spellcheck="false" style="display:none;margin-top:6px">
+    <input id="cfg_model" type="hidden">
     <label>最大生成 Token</label>
     <input id="cfg_max_tokens" placeholder="4096" spellcheck="false">
     <label>开启思考</label>
@@ -428,15 +451,149 @@ const mask = document.getElementById('mask');
 const tip = document.getElementById('tip');
 function setVal(id, v){ if (v !== undefined && v !== null) document.getElementById(id).value = v; }
 
-// 按供应商切换「Base URL / Account ID」字段与默认占位提示
-function applyProviderFields(provider){
-  const cf = provider === 'cloudflare';
-  document.getElementById('cfg_openai_fields').style.display = cf ? 'none' : 'block';
-  document.getElementById('cfg_cf_fields').style.display = cf ? 'block' : 'none';
-  document.getElementById('cfg_model').placeholder = cf ? '@cf/ibm-granite/granite-4.0-h-micro' : 'Qwen/Qwen3-8B';
-  document.getElementById('cfg_api_key').placeholder = cf ? 'cfut_…' : 'sk-…';
+// 供应商 / 模型联动：内置模型走下拉，「自定义…」时显示手输框。
+let allProviders = [];  // 从 config 回显： [{key,label,models:[{id,label}]}]
+const CUSTOM = '__custom__';
+
+function currentModels(provider){
+  const p = allProviders.find(x => x.key === provider);
+  return (p && p.models) || [];
 }
-document.getElementById('cfg_provider').onchange = e => applyProviderFields(e.target.value);
+
+// 用当前 cfg_model 的值重建模型下拉：命中内置就选中，否则落到「自定义…」
+function renderModelSelect(provider){
+  const sel = document.getElementById('cfg_model_select');
+  const custom = document.getElementById('cfg_model_custom');
+  const current = document.getElementById('cfg_model').value.trim();
+  const models = currentModels(provider);
+  sel.innerHTML = '';
+  for (const m of models){
+    const o = document.createElement('option');
+    o.value = m.id; o.textContent = m.label;
+    sel.appendChild(o);
+  }
+  const oc = document.createElement('option');
+  oc.value = CUSTOM; oc.textContent = '自定义…';
+  sel.appendChild(oc);
+  const hit = models.some(m => m.id === current);
+  sel.value = hit ? current : CUSTOM;
+  custom.value = hit ? '' : current;
+  custom.style.display = hit ? 'none' : 'block';
+  custom.placeholder = provider === 'cloudflare' ? '@cf/厂商/模型' : '模型 ID';
+}
+
+// 下拉变化：选内置写隐藏 input；选自定义显示手输框并聚焦
+document.getElementById('cfg_model_select').onchange = e => {
+  const custom = document.getElementById('cfg_model_custom');
+  const hidden = document.getElementById('cfg_model');
+  if (e.target.value === CUSTOM){
+    custom.style.display = 'block'; hidden.value = custom.value.trim(); custom.focus();
+  } else {
+    custom.style.display = 'none'; hidden.value = e.target.value;
+  }
+};
+document.getElementById('cfg_model_custom').oninput = e => {
+  document.getElementById('cfg_model').value = e.target.value.trim();
+};
+
+// ---- 账户管理：accounts [{id,name,provider,account_id,base_url,has_api_key}] ----
+let accounts = [];       // 本地账户列表（编辑态，保存时整体提交）
+let activeAccount = '';  // 主用账户 id
+let editingId = null;    // 正在编辑的账户 id；null=新增
+
+function activeProvider(){
+  const a = accounts.find(x => x.id === activeAccount);
+  return a ? a.provider : 'cloudflare';
+}
+
+function uid(){ return 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2,6); }
+
+function renderAccounts(){
+  const box = document.getElementById('acctList');
+  box.innerHTML = '';
+  if (!accounts.length){
+    box.innerHTML = '<div class="hint">还没有账户，点下面「新增账户」。</div>';
+    return;
+  }
+  for (const a of accounts){
+    const row = document.createElement('div');
+    row.className = 'acct' + (a.id === activeAccount ? ' active' : '');
+    const isActive = a.id === activeAccount;
+    const pv = a.provider === 'cloudflare' ? 'CF' : 'OA';
+    const ident = a.provider === 'cloudflare'
+      ? (a.account_id ? a.account_id.slice(0,8) + '…' : '无 ID')
+      : (a.base_url ? a.base_url.replace(/^https?:\/\//,'').slice(0,16) : '无 URL');
+    row.innerHTML =
+      '<span class="tag">' + (isActive ? '●' : '○') + '</span>' +
+      '<span class="pv">' + pv + '</span>' +
+      '<span class="nm">' + a.name.replace(/</g,'&lt;') + ' <span class="pv">' + ident + '</span></span>' +
+      (isActive ? '<span class="tag">主用</span>' : '<button type="button" class="set">设为主用</button>') +
+      '<button type="button" class="edit">编辑</button>' +
+      '<button type="button" class="del">删</button>';
+    if (!isActive) row.querySelector('.set').onclick = ()=>{
+      activeAccount = a.id; renderAccounts(); renderModelSelect(activeProvider());
+    };
+    row.querySelector('.edit').onclick = ()=> openAcctForm(a.id);
+    row.querySelector('.del').onclick = ()=>{
+      accounts = accounts.filter(x => x.id !== a.id);
+      if (activeAccount === a.id) activeAccount = accounts[0] ? accounts[0].id : '';
+      renderAccounts(); renderModelSelect(activeProvider());
+    };
+    box.appendChild(row);
+  }
+}
+
+// 账户表单：供应商切换只显示对应凭据字段
+function acctProviderFields(provider){
+  const cf = provider === 'cloudflare';
+  document.getElementById('acct_cf_fields').style.display = cf ? 'block' : 'none';
+  document.getElementById('acct_openai_fields').style.display = cf ? 'none' : 'block';
+  document.getElementById('acct_key_label').textContent = cf ? 'API Token' : 'API Key';
+  document.getElementById('acct_key').placeholder = cf ? 'cfut_…' : 'sk-…';
+}
+document.getElementById('acct_provider').onchange = e => acctProviderFields(e.target.value);
+
+function openAcctForm(id){
+  editingId = id || null;
+  const a = id ? accounts.find(x => x.id === id) : null;
+  setVal('acct_name', a ? a.name : '');
+  setVal('acct_provider', a ? a.provider : 'cloudflare');
+  setVal('acct_account_id', a ? a.account_id : '');
+  setVal('acct_base_url', a ? a.base_url : 'https://api.siliconflow.cn/v1');
+  document.getElementById('acct_key').value = '';   // 不回显明文，留空=不改动
+  acctProviderFields(a ? a.provider : 'cloudflare');
+  document.getElementById('acctForm').style.display = 'block';
+}
+
+document.getElementById('acctAdd').onclick = ()=> openAcctForm(null);
+document.getElementById('acct_cancel').onclick = ()=>{
+  document.getElementById('acctForm').style.display = 'none'; editingId = null;
+};
+document.getElementById('acct_save').onclick = ()=>{
+  const name = document.getElementById('acct_name').value.trim();
+  const provider = document.getElementById('acct_provider').value;
+  const key = document.getElementById('acct_key').value.trim();
+  if (!name){ tip.style.display='block'; tip.textContent='账户名称不能为空'; return; }
+  const data = {
+    id: editingId || uid(), name, provider,
+    account_id: provider === 'cloudflare' ? document.getElementById('acct_account_id').value.trim() : '',
+    base_url: provider === 'openai' ? document.getElementById('acct_base_url').value.trim() : '',
+  };
+  if (editingId){
+    const idx = accounts.findIndex(x => x.id === editingId);
+    const old = accounts[idx] || {};
+    accounts[idx] = Object.assign({}, old, data,
+      key ? {api_key: key, has_api_key: true} : {});   // 留空保留旧 key/has_api_key
+  } else {
+    if (!key){ tip.style.display='block'; tip.textContent='新账户必须填 API Key / Token'; return; }
+    data.api_key = key; data.has_api_key = true;
+    accounts.push(data);
+    if (!activeAccount) activeAccount = data.id;
+  }
+  document.getElementById('acctForm').style.display = 'none';
+  editingId = null;
+  renderAccounts(); renderModelSelect(activeProvider());
+};
 
 // ---- 脚本目录选择器（vfs 目录点选，不手输路径）----
 const dirCur = document.getElementById('dirCur');
@@ -484,12 +641,13 @@ document.getElementById('dirUse').onclick = ()=>{
 async function openSettings(){
   let c; try { c = await api('config'); } catch(e){ tip.style.display='block'; tip.textContent='读取配置失败：'+e.message; mask.classList.add('show'); return; }
   const cfg = c.config || {};
-  const provider = cfg.provider || 'cloudflare';
-  setVal('cfg_provider', provider);
-  applyProviderFields(provider);
-  setVal('cfg_base_url', cfg.base_url || 'https://api.siliconflow.cn/v1');
-  setVal('cfg_cf_account_id', cfg.cf_account_id || '');
-  setVal('cfg_model', cfg.model || (provider === 'cloudflare' ? '@cf/ibm-granite/granite-4.0-h-micro' : 'Qwen/Qwen3-8B'));
+  allProviders = cfg.providers || [];
+  accounts = (cfg.accounts || []).map(a => Object.assign({}, a));  // 本地副本，编辑不影响回显源
+  activeAccount = cfg.active_account || (accounts[0] ? accounts[0].id : '');
+  setVal('cfg_model', cfg.model || (activeProvider() === 'cloudflare' ? '@cf/zai-org/glm-4.7-flash' : 'Qwen/Qwen3-8B'));
+  renderAccounts();
+  renderModelSelect(activeProvider());  // 模型下拉按主用账户供应商联动
+  document.getElementById('acctForm').style.display = 'none';
   setVal('cfg_max_tokens', cfg.max_tokens || '4096');
   setVal('cfg_enable_thinking', String(cfg.enable_thinking || 'false'));
   setVal('cfg_strict_tools', String(cfg.strict_tools || 'true'));
@@ -497,10 +655,8 @@ async function openSettings(){
   setVal('cfg_script_dir', cfg.script_dir || '/home/scripts');
   showDir();
   dirBrowser.style.display = 'none';
-  document.getElementById('cfg_api_key').value = '';
-  tip.style.display = cfg.has_api_key ? 'none' : 'block';
-  const need = provider === 'cloudflare' ? 'API Token 与 Account ID' : 'API Key';
-  tip.textContent = cfg.has_api_key ? '' : ('⚠ 尚未配置 ' + need + '，请先填写并保存，否则请求会失败。');
+  tip.style.display = accounts.length ? 'none' : 'block';
+  tip.textContent = accounts.length ? '' : '⚠ 还没有账户，请点「新增账户」填写 Token / Key，否则请求会失败。';
   mask.classList.add('show');
 }
 function closeSettings(){ mask.classList.remove('show'); }
@@ -509,10 +665,20 @@ document.getElementById('gear').onclick = openSettings;
 document.getElementById('cancel').onclick = closeSettings;
 mask.addEventListener('click', e=>{ if (e.target === mask) closeSettings(); });
 document.getElementById('save').onclick = async ()=>{
+  if (!accounts.length){
+    tip.style.display = 'block'; tip.textContent = '请至少添加一个账户（含 API Key / Token）';
+    return;
+  }
+  // 账户提交：api_key 不回传明文（回显里本就没有），后端按 id 保留原 key；
+  // 若本次账户表单刚填了新 key，已写进本地 accounts[i].api_key，这里一并带上。
+  const accBody = accounts.map(a => ({
+    id: a.id, name: a.name, provider: a.provider,
+    account_id: a.account_id, base_url: a.base_url,
+    api_key: a.api_key || '',
+  }));
   const body = {
-    provider: document.getElementById('cfg_provider').value,
-    base_url: document.getElementById('cfg_base_url').value.trim(),
-    cf_account_id: document.getElementById('cfg_cf_account_id').value.trim(),
+    accounts: accBody,
+    active_account: activeAccount,
     model: document.getElementById('cfg_model').value.trim(),
     max_tokens: document.getElementById('cfg_max_tokens').value.trim(),
     enable_thinking: document.getElementById('cfg_enable_thinking').value,
@@ -520,15 +686,13 @@ document.getElementById('save').onclick = async ()=>{
     stream: document.getElementById('cfg_stream').value,
     script_dir: document.getElementById('cfg_script_dir').value.trim(),
   };
-  const key = document.getElementById('cfg_api_key').value.trim();
-  if (key) body.api_key = key;   // 留空不覆盖已存 key
   let r;
   try { r = await api('config', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)}); }
   catch(e){ tip.style.display = 'block'; tip.textContent = '保存失败：' + e.message; return; }
   if (r.ok){
     closeSettings();
-    if (!body.api_key && !r.config.has_api_key){
-      add('assistant', '<span class="hint">已保存，但仍未配置 API Key，请再进设置填写。</span>');
+    if (!r.config.has_api_key){
+      add('assistant', '<span class="hint">已保存，但主用账户尚无有效密钥，请检查账户配置。</span>');
     }
   } else {
     tip.style.display = 'block'; tip.textContent = '保存失败';
@@ -541,8 +705,7 @@ document.getElementById('save').onclick = async ()=>{
   const c = await api('config').catch(()=>({config:{}}));
   const cfg = c.config || {};
   if (!cfg.has_api_key){
-    const need = (cfg.provider || 'cloudflare') === 'cloudflare' ? 'API Token 与 Account ID' : 'API Key';
-    add('assistant', '<span class="hint">首次使用请点 ⚙ 填写 ' + need + ' 等参数，否则请求会失败。</span>');
+    add('assistant', '<span class="hint">首次使用请点 ⚙ 添加一个账户（Token / Key），否则请求会失败。</span>');
   }
 })();
 

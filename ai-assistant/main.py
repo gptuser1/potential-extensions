@@ -15,10 +15,12 @@ OpenAI 兼容端点，想用就把 provider 选 openai、base_url 填 .../ai/v1�
 
 依赖内核能力：ctx.http(net)/ctx.storage(vfs)/ctx.service(use repl.run)/ctx.route/ctx.kv
 （HTTP 实际走 requests，内核把网络能力暴露在 ctx.http）。
-配置（provider/base_url/cf_account_id/api_key/model/max_tokens/stream/
-script_dir/...）不存在伪造的 manifest settings 里，而是由用户在扩展网页的设置
-面板填写，经 config 路由落进 ctx.kv（本扩展私有），_conf 统一从 ctx.kv 读。
-api_key 与 account_id 只由用户输入、只落私有 kv，不写进代码或清单。
+配置由用户在扩展网页的设置面板填写，经 config 路由落进 ctx.kv（本扩展私有），
+_conf 统一从 ctx.kv 读。凭据按「账户」管理：accounts 列表每条含 id/name/provider
+及凭据（cloudflare 存 account_id+api_key，openai 存 base_url+api_key），
+active_account 指向当前主用账户，其 provider 决定用哪个 provider 适配。
+api_key 只由用户输入、只落私有 kv，回显一律脱敏，不写进代码或清单。
+model/max_tokens/enable_thinking/strict_tools/stream/script_dir 等为全局配置。
 扩展路由统一不带 /api 前缀——内核分发时已剥离。
 
 流式输出（stream=true，默认开）：LLM 逐 chunk 返回，思考增量在
@@ -53,7 +55,7 @@ DEFAULTS = {
     "base_url": "https://api.siliconflow.cn/v1",
     "cf_account_id": "",                   # Cloudflare Account ID，用户在设置面板填，不进代码
     "api_key": "",
-    "model": "@cf/ibm-granite/granite-4.0-h-micro",
+    "model": "@cf/zai-org/glm-4.7-flash",
     "max_tokens": "4096",                  # 原生 /ai/run 默认 256 会截断脚本，统一给足
     "enable_thinking": "false",
     "strict_tools": "true",
@@ -104,6 +106,40 @@ def _norm_provider(value):
     return s if s in ("openai", "cloudflare") else DEFAULTS["provider"]
 
 
+def _norm_account(raw_acc):
+    """归一一条账户配置：id/name/provider + 按 provider 保留凭据字段。"""
+    a = raw_acc if isinstance(raw_acc, dict) else {}
+    provider = _norm_provider(a.get("provider"))
+    return {
+        "id": str(a.get("id") or "").strip(),
+        "name": str(a.get("name") or "").strip() or "未命名账户",
+        "provider": provider,
+        "account_id": str(a.get("account_id") or "").strip(),
+        "base_url": str(a.get("base_url") or "").strip().rstrip("/"),
+        "api_key": str(a.get("api_key") or "").strip(),
+    }
+
+
+def _accounts_all(raw):
+    """读账户列表 [{...}]，任何异常/坏数据都回空列表。"""
+    accs = raw.get("accounts")
+    if not isinstance(accs, list):
+        return []
+    return [x for x in (_norm_account(a) for a in accs) if x["id"]]
+
+
+def _account_active(raw):
+    """取主用账户；id 失效则回退第一条；都没有返回 None。"""
+    accs = _accounts_all(raw)
+    if not accs:
+        return None
+    active = str(raw.get("active_account") or "").strip()
+    for a in accs:
+        if a["id"] == active:
+            return a
+    return accs[0]
+
+
 def _norm_pos_int(value, default):
     """正整数配置：非法/缺省回退 default。"""
     try:
@@ -145,12 +181,17 @@ def _conf(ctx):
     raw = _load_raw(ctx)
     def g(k):
         return raw.get(k, DEFAULTS.get(k, ""))
-    provider = _norm_provider(g("provider"))
+    # 凭据与供应商优先取主用账户；无账户时回退旧顶层字段（兼容未建账户的情况）。
+    acc = _account_active(raw) or {}
+    provider = _norm_provider(acc.get("provider") or g("provider"))
+    base_url = (acc.get("base_url") or g("base_url") or DEFAULTS["base_url"]).rstrip("/")
+    account_id = acc.get("account_id") or str(g("cf_account_id") or "").strip()
+    api_key = acc.get("api_key") or g("api_key") or ""
     return {
         "provider": provider,
-        "base_url": (g("base_url") or DEFAULTS["base_url"]).rstrip("/"),
-        "cf_account_id": str(g("cf_account_id") or "").strip(),
-        "api_key": g("api_key") or "",
+        "base_url": base_url,
+        "cf_account_id": account_id,
+        "api_key": api_key,
         "model": g("model") or DEFAULTS["model"],
         "max_tokens": _norm_pos_int(g("max_tokens"), 4096),
         # 思考开关：硅基流动对 Qwen3 等混合推理模型用 enable_thinking 控制。
@@ -169,33 +210,72 @@ def _conf(ctx):
 
 
 def _public_config(ctx):
-    """给前端的设置回显：api_key 只回是否已配置，不回明文。"""
+    """给前端回显：api_key 只回是否已配置，不回明文。"""
     raw = _load_raw(ctx)
+    acc = _account_active(raw) or {}
+    # 账户列表脱敏：不回 api_key 明文，只回 has_api_key
+    accounts = []
+    for a in _accounts_all(raw):
+        accounts.append({
+            "id": a["id"], "name": a["name"], "provider": a["provider"],
+            "account_id": a["account_id"], "base_url": a["base_url"],
+            "has_api_key": bool(a["api_key"]),
+        })
+    active = _account_active(raw)
     return {
-        "provider": _norm_provider(raw.get("provider")),
+        "provider": _norm_provider(acc.get("provider") or raw.get("provider")),
         "providers": providersmod.all_providers(),
-        "base_url": raw.get("base_url", DEFAULTS["base_url"]),
-        "cf_account_id": raw.get("cf_account_id", DEFAULTS["cf_account_id"]),
+        "accounts": accounts,
+        "active_account": (active or {}).get("id", ""),
+        # 当前生效账户的字段（前端回显用，凭据仍脱敏）
+        "base_url": acc.get("base_url") or raw.get("base_url", DEFAULTS["base_url"]),
+        "cf_account_id": acc.get("account_id") or raw.get("cf_account_id", DEFAULTS["cf_account_id"]),
         "model": raw.get("model", DEFAULTS["model"]),
         "max_tokens": str(raw.get("max_tokens", DEFAULTS["max_tokens"])),
         "enable_thinking": str(raw.get("enable_thinking", DEFAULTS["enable_thinking"])),
         "strict_tools": str(raw.get("strict_tools", DEFAULTS["strict_tools"])),
         "stream": str(raw.get("stream", DEFAULTS["stream"])),
         "script_dir": _script_dir(ctx),
-        "has_api_key": bool(raw.get("api_key")),
+        "has_api_key": bool(acc.get("api_key") or raw.get("api_key")),
     }
 
 
 def _save_config(ctx, data):
-    """合并保存用户配置到 ctx.kv；api_key 仅当显式传非空值才覆盖，避免回显抹掉已存 key。"""
+    """合并保存用户配置到 ctx.kv。
+
+    api_key 属敏感字段：账户里留空表示「不改动」，按 id 沿用旧值，避免回显抹掉已存 key。
+    """
     raw = _load_raw(ctx)
-    for k in ("provider", "base_url", "cf_account_id", "model", "max_tokens",
-              "enable_thinking", "strict_tools", "stream"):
+    for k in ("model", "max_tokens", "enable_thinking", "strict_tools", "stream"):
         if data.get(k) is not None:
             raw[k] = str(data[k])
     if data.get("script_dir") is not None:
         norm = _norm_script_dir(data["script_dir"])
         raw["script_dir"] = norm or DEFAULT_SCRIPT_DIR
+
+    # 账户列表：整体替换，但 api_key 留空的条目沿用旧值（脱敏回显后前端不会回传明文）。
+    if isinstance(data.get("accounts"), list):
+        old_keys = {a["id"]: a["api_key"] for a in _accounts_all(raw) if a["api_key"]}
+        new_accounts = []
+        for item in data["accounts"]:
+            a = _norm_account(item)
+            if a["api_key"]:
+                a["api_key"] = str(a["api_key"])
+            elif a["id"] in old_keys:
+                a["api_key"] = old_keys[a["id"]]
+            if a["id"] and a["api_key"]:   # 无 id 或无凭据的账户不落盘
+                new_accounts.append(a)
+        raw["accounts"] = new_accounts
+        # 主用 id 必须在列表里，否则落到第一条
+        active = str(data.get("active_account") or "").strip()
+        if not any(a["id"] == active for a in new_accounts):
+            active = new_accounts[0]["id"] if new_accounts else ""
+        raw["active_account"] = active
+
+    # 旧顶层凭据：仅当显式传非空才覆盖，保留作无账户时的兜底
+    for k in ("provider", "base_url", "cf_account_id"):
+        if data.get(k) is not None:
+            raw[k] = str(data[k])
     if data.get("api_key"):
         raw["api_key"] = str(data["api_key"])
     ctx.kv.set(CONFIG_KEY, raw)

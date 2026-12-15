@@ -25,6 +25,10 @@ import json
 
 CF_API_ROOT = "https://api.cloudflare.com/client/v4/accounts"
 
+# 支持 chat_template_kwargs.enable_thinking 的 Workers AI 模型（input schema 里有该字段）。
+# 只对这些模型注入思考开关；其余模型（如 granite）schema 无此字段，发了可能 400。
+_REASONING_MODELS = ("glm-4.7-flash", "gemma-4")
+
 
 def decode_args(raw):
     """把 tool_calls.function.arguments 解成规范的「单层 JSON 字符串」。
@@ -143,6 +147,11 @@ class OpenAICompatProvider(BaseProvider):
 
     key = "openai"
     label = "OpenAI 兼容"
+    models = [
+        {"id": "Qwen/Qwen3-8B", "label": "Qwen3-8B"},
+        {"id": "Qwen/Qwen3-30B-A3B", "label": "Qwen3-30B-A3B"},
+        {"id": "deepseek-ai/DeepSeek-V3", "label": "DeepSeek-V3"},
+    ]
 
     def endpoint(self, cfg):
         base = str(cfg.get("base_url") or "").rstrip("/")
@@ -179,11 +188,25 @@ class CloudflareProvider(BaseProvider):
 
     key = "cloudflare"
     label = "Cloudflare Workers AI"
+    models = [
+        {"id": "@cf/zai-org/glm-4.7-flash", "label": "GLM 4.7 Flash"},
+        {"id": "@cf/ibm-granite/granite-4.0-h-micro", "label": "Granite 4.0 Micro"},
+        {"id": "@cf/google/gemma-4-26b-a4b-it", "label": "Gemma 4 26B"},
+    ]
 
     def build_body(self, cfg, messages, tools, payload_extra, stream):
         body = super().build_body(cfg, messages, tools, payload_extra, stream)
         # 原生端点 max_tokens 默认仅 256，工作模式生成整段脚本会被截断；给足上限。
         body["max_tokens"] = int(cfg.get("max_tokens") or 4096)
+        # 思考开关放 chat_template_kwargs（顶层 enable_thinking 对 Workers AI 无效）。
+        # 只给已知支持该字段的 reasoning 模型发：granite/gemma 的 input schema 无此字段，
+        # 无差别注入可能触发 400。默认关：开着会白烧大量 completion token。
+        model = str(cfg.get("model") or "").lower()
+        if any(m in model for m in _REASONING_MODELS):
+            body["chat_template_kwargs"] = {
+                "enable_thinking": bool(cfg.get("enable_thinking")),
+                "clear_thinking": False,  # 保留跨轮推理上下文，与文档默认一致
+            }
         return body
 
     def endpoint(self, cfg):
@@ -223,5 +246,7 @@ def get_provider(name):
 
 
 def all_providers():
-    """给设置面板回显用：[{key,label}, ...]。"""
-    return [{"key": p.key, "label": p.label} for p in _PROVIDERS.values()]
+    """给设置面板回显用：[{key,label,models:[{id,label}]}, ...]。"""
+    return [{"key": p.key, "label": p.label,
+             "models": [dict(m) for m in getattr(p, "models", [])]}
+            for p in _PROVIDERS.values()]

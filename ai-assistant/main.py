@@ -97,6 +97,47 @@ def _brief(value, limit=300):
     return s[:limit] + ("…" if len(s) > limit else "")
 
 
+def _compact_history(messages):
+    """把 messages 转成存盘的 history：tool 结果里的文档原文压成一行摘要。
+
+    当前 agent loop 内的 messages 保持完整（模型本任务要读原文才能写脚本）；
+    本函数只在 job 结束、写入会话 history 时调用。read_doc 返回整篇文档是
+    历史膨胀主因——模型读完只为写脚本，脚本落地后原文没有保留价值，留个
+    "读了哪份/多少行"的摘要即可。下次请求回放 history 时就不重发原文了。
+
+    只动 tool 消息的 content 文本，不改 role / tool_call_id / 消息顺序，
+    assistant.tool_calls 与 tool response 的配对关系完全不变。
+    """
+    out = []
+    for m in messages:
+        if not isinstance(m, dict) or m.get("role") != "tool":
+            out.append(m)
+            continue
+        raw = m.get("content")
+        try:
+            res = json.loads(raw) if isinstance(raw, str) else None
+        except Exception:
+            res = None
+        # 只压带 content 字段的结果（即 read_doc 的文档正文）；
+        # write_file 的 {ok,path,bytes} 本来就小，原样留。
+        if isinstance(res, dict) and isinstance(res.get("content"), str):
+            lines = res["content"].splitlines()
+            brief = {
+                "ok": res.get("ok", True),
+                "path": res.get("path", ""),
+                "total_lines": res.get("total_lines", len(lines)),
+                "offset": res.get("offset", 0),
+                "read_lines": len(lines),
+                "note": "文档正文已省略（读完用于生成脚本，原文不保留）",
+            }
+            compact = dict(m)
+            compact["content"] = json.dumps(brief, ensure_ascii=False)
+            out.append(compact)
+        else:
+            out.append(m)
+    return out
+
+
 # ---------------------------------------------------------------- 配置
 def _load_raw(ctx):
     """从 ctx.kv 读用户配置（dict）；缺失/异常一律回空 dict，由 _conf 补默认值。"""
@@ -712,7 +753,7 @@ def _run_agent(ctx, job, user_text, history):
 
             if not calls:
                 job.update(state="done", reply=msg.get("content") or "",
-                           history=messages[1:])  # 去掉 system，存起来做多轮
+                           history=_compact_history(messages[1:]))  # 去掉 system，存起来做多轮
                 return
 
             # 原地打转检测：连续多轮发出完全相同的工具调用（同一批 name+args）
@@ -724,7 +765,7 @@ def _run_agent(ctx, job, user_text, history):
             if len(recent_signatures) >= 3 and len(set(recent_signatures[-3:])) == 1:
                 step["note"] = "检测到连续 3 轮工具调用完全相同，已提前终止以免继续消耗额度"
                 job.update(state="error", error=step["note"],
-                           history=messages[1:])
+                           history=_compact_history(messages[1:]))
                 return
 
             for c in calls:
@@ -752,7 +793,7 @@ def _run_agent(ctx, job, user_text, history):
                     "content": json.dumps(result, ensure_ascii=False),
                 })
         step["note"] = "达到最大轮数（%d）仍未给出最终回复，已终止" % MAX_TURNS
-        job.update(state="error", error=step["note"], history=messages[1:])
+        job.update(state="error", error=step["note"], history=_compact_history(messages[1:]))
     except Exception as e:
         _log(ctx, "agent error: %s" % e)
         job.update(state="error", error=str(e))

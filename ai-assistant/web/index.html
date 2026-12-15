@@ -493,7 +493,7 @@ function renderHis(rows, cur){
   }
 }
 
-async function loadSessions(){
+async function loadSessions(replayCurrent){
   let r;
   try { r = await api('sessions'); } catch(e){ return; }
   if (!r.ok) return;
@@ -501,6 +501,14 @@ async function loadSessions(){
   renderHis(r.sessions, curSid);
   const cur = (r.sessions||[]).find(s=> s.id === curSid);
   if (cur) setTitle(cur.title);
+  // 打开扩展时把最近会话的正文一起恢复，否则只改标题、聊天区还是空的，
+  // 看起来就像“标题串了上一次对话”。
+  if (replayCurrent && cur){
+    try {
+      const d = await api('sessions/'+cur.id);
+      if (d.ok) replay(d.session.history);
+    } catch(e){}
+  }
 }
 
 function openHis(){ document.getElementById('hismask').classList.add('show'); loadSessions(); }
@@ -924,9 +932,9 @@ $doc('docEditSave').onclick = async function(){
   } catch(e){ tip.style.display='block'; tip.textContent='保存文档失败：'+e.message; }
 };
 
-// 启动：恢复会话列表（自动打开最近一条），未配 key 时给提示
+// 启动：恢复会话列表（自动打开最近一条并回放正文），未配 key 时给提示
 (async ()=>{
-  await loadSessions();
+  await loadSessions(true);
   const c = await api('config').catch(()=>({config:{}}));
   const cfg = c.config || {};
   if (!cfg.has_api_key){

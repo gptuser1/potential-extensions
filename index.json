@@ -229,7 +229,7 @@
     {
       "id": "ai-assistant",
       "name": "AI 助手",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "description": "AI 助手：系统提示词与参考文档由用户维护，能力清单运行时从通信拓扑动态发现，按结构化契约生成脚本交用户执行",
       "color": "#7C5CFF",
       "permissions": [

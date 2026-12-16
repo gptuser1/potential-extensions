@@ -68,7 +68,7 @@ DEFAULTS = {
     "api_key": "",
     "model": "@cf/zai-org/glm-4.7-flash",
     "max_tokens": "4096",                  # 原生 /ai/run 默认 256 会截断脚本，统一给足
-    "enable_thinking": "false",
+    "thinking_level": "off",       # 统一思考档位：off / default / low / medium / high
     "strict_tools": "true",
     "stream": "true",
     "history_turns": "6",                  # 滑动窗口：保留最近 N 轮完整对话，更早的压成摘要
@@ -493,8 +493,12 @@ def _conf(ctx):
         "max_tokens": _norm_pos_int(g("max_tokens"), 4096),
         # 思考开关：硅基流动对 Qwen3 等混合推理模型用 enable_thinking 控制。
         # 默认关，要开需显式传 true；无论开关都带上该字段（Qwen3 默认开思考，不传 false 关不掉）。
-        "enable_thinking": (str(g("enable_thinking") or "false").lower()
-                            in ("1", "true", "yes", "on")),
+        "thinking_level": (
+            str(g("thinking_level") or "off").strip().lower()
+            if str(g("thinking_level") or "off").strip().lower()
+            in ("off", "default", "low", "medium", "high")
+            else "off"
+        ),
         # 工具结构化输出：strict=true 时服务端按 schema 强约束 tool 参数。
         # 个别模型/网关不支持 strict 会返回 400，此时关掉即走宽松模式。
         "strict_tools": str(g("strict_tools") or "true").lower()
@@ -543,7 +547,7 @@ def _public_config(ctx):
         "cf_account_id": acc.get("account_id") or raw.get("cf_account_id", DEFAULTS["cf_account_id"]),
         "model": raw.get("model", DEFAULTS["model"]),
         "max_tokens": str(raw.get("max_tokens", DEFAULTS["max_tokens"])),
-        "enable_thinking": str(raw.get("enable_thinking", DEFAULTS["enable_thinking"])),
+        "thinking_level": str(raw.get("thinking_level", DEFAULTS["thinking_level"])),
         "strict_tools": str(raw.get("strict_tools", DEFAULTS["strict_tools"])),
         "stream": str(raw.get("stream", DEFAULTS["stream"])),
         "history_turns": str(raw.get("history_turns", DEFAULTS["history_turns"])),
@@ -564,7 +568,8 @@ def _save_config(ctx, data):
     api_key 属敏感字段：账户里留空表示「不改动」，按 id 沿用旧值，避免回显抹掉已存 key。
     """
     raw = _load_raw(ctx)
-    for k in ("model", "max_tokens", "enable_thinking", "strict_tools", "stream", "history_turns", "embed_docs"):
+    for k in ("model", "max_tokens", "thinking_level",
+              "strict_tools", "stream", "history_turns", "embed_docs"):
         if data.get(k) is not None:
             raw[k] = str(data[k])
     if data.get("system_prompt") is not None:

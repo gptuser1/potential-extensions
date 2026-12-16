@@ -214,8 +214,10 @@ class OpenAICompatProvider(BaseProvider):
     def build_body(self, cfg, messages, tools, payload_extra, stream):
         body = super().build_body(cfg, messages, tools, payload_extra, stream)
         body["model"] = cfg.get("model") or ""
-        # 硅基流动对 Qwen3 等用 enable_thinking 控思考；不传关不掉，故恒带上。
-        body["enable_thinking"] = bool(cfg.get("enable_thinking"))
+        # 统一思考档位：关闭/低/中/高显式发开关；默认不发送，由模型决定。
+        level = str(cfg.get("thinking_level") or "off").strip().lower()
+        if level != "default":
+            body["enable_thinking"] = level not in ("off",)
         if cfg.get("max_tokens"):
             body["max_tokens"] = int(cfg["max_tokens"])
         return body
@@ -252,19 +254,25 @@ class CloudflareProvider(BaseProvider):
         body = super().build_body(cfg, messages, tools, payload_extra, stream)
         # 原生端点 max_tokens 默认仅 256，工作模式生成整段脚本会被截断；给足上限。
         body["max_tokens"] = int(cfg.get("max_tokens") or 4096)
-        # 思考开关放 chat_template_kwargs（顶层 enable_thinking 对 Workers AI 无效）。
-        # 只给已知支持该字段的 reasoning 模型发：granite/gemma 的 input schema 无此字段，
-        # 无差别注入可能触发 400。默认关：开着会白烧大量 completion token。
+        # 用户选什么就发什么，不替模型做省略判断：
+        # 关闭 -> enable_thinking=false + reasoning.low
+        # 低/中/高 -> enable_thinking=true + 对应 effort
+        # 默认 -> 两者都不发
         model = str(cfg.get("model") or "").lower()
-        if any(m in model for m in _REASONING_MODELS):
+        level = str(cfg.get("thinking_level") or "off").strip().lower()
+        if level == "off":
+            enable, effort = False, "low"
+        elif level in ("low", "medium", "high"):
+            enable, effort = True, level
+        else:
+            enable, effort = None, None
+        if enable is not None:
             body["chat_template_kwargs"] = {
-                "enable_thinking": bool(cfg.get("enable_thinking")),
-                "clear_thinking": False,  # 保留跨轮推理上下文，与文档默认一致
+                "enable_thinking": enable,
+                "clear_thinking": False,
             }
-        # gpt-oss 的推理不能关闭，只能调档：关→low，开→high。
-        # 这个字段不在同步 schema 里，但实测 /ai/run 同步端点接受。
-        if "gpt-oss" in model:
-            body["reasoning"] = {"effort": "high" if cfg.get("enable_thinking") else "low"}
+        if effort is not None and "gpt-oss" in model:
+            body["reasoning"] = {"effort": effort}
         return body
 
     def endpoint(self, cfg):

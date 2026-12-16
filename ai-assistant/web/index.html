@@ -222,10 +222,13 @@
         <button type="button" id="docEditCancel" style="flex:1">取消</button>
       </div>
     </div>
-    <label>开启思考</label>
-    <select id="cfg_enable_thinking">
-      <option value="false">关闭</option>
-      <option value="true">开启</option>
+    <label>思考 / 推理强度</label>
+    <select id="cfg_thinking_level">
+      <option value="off">关闭</option>
+      <option value="default">默认</option>
+      <option value="low">低</option>
+      <option value="medium">中</option>
+      <option value="high">高</option>
     </select>
     <label>工具结构化输出</label>
     <select id="cfg_strict_tools">
@@ -916,7 +919,7 @@ async function openSettings(){
   setVal('cfg_history_turns', cfg.history_turns || '6');
   setVal('cfg_embed_docs', String(cfg.embed_docs === undefined ? 'true' : cfg.embed_docs));
   setVal('cfg_system_prompt', cfg.system_prompt || DEFAULT_SYSTEM_PROMPT);
-  setVal('cfg_enable_thinking', String(cfg.enable_thinking || 'false'));
+  setVal('cfg_thinking_level', cfg.thinking_level || 'off');
   setVal('cfg_strict_tools', String(cfg.strict_tools || 'true'));
   setVal('cfg_stream', String(cfg.stream === undefined ? 'true' : cfg.stream));
   setVal('cfg_script_dir', cfg.script_dir || '/home/scripts');
@@ -952,7 +955,7 @@ document.getElementById('save').onclick = async ()=>{
     history_turns: document.getElementById('cfg_history_turns').value.trim(),
     embed_docs: document.getElementById('cfg_embed_docs').value,
     system_prompt: document.getElementById('cfg_system_prompt').value,
-    enable_thinking: document.getElementById('cfg_enable_thinking').value,
+    thinking_level: document.getElementById('cfg_thinking_level').value,
     strict_tools: document.getElementById('cfg_strict_tools').value,
     stream: document.getElementById('cfg_stream').value,
     script_dir: document.getElementById('cfg_script_dir').value.trim(),

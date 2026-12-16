@@ -56,6 +56,9 @@ _job_lock = threading.RLock()
 _op_lock = threading.RLock()
 _cache = None
 _active = None
+# 上次刷新失败的时刻：离线时不要每次进入页面都把所有镜像超时跑一遍。
+_last_fail = 0.0
+RETRY_COOLDOWN = 120.0
 _session = requests.Session()
 _session.headers.update({
     "User-Agent": UA,
@@ -264,6 +267,8 @@ def state() -> dict:
             "index": cache["index"] if cache and fresh else None,
         },
         "job": _job_snapshot(),
+        # 失败冷却：前端据此跳过自动刷新；手动点刷新不受影响。
+        "retry_after": int(_last_fail + RETRY_COOLDOWN) if _last_fail else 0,
     }
 
 
@@ -675,15 +680,18 @@ def _start_job(kind: str, fn):
         _job = job
 
     def run():
+        global _last_fail
         try:
             res = fn()
             with _job_lock:
                 job.update(state="done", result=res, at=int(time.time()))
         except RepoError as e:
+            _last_fail = time.time()
             with _job_lock:
                 job.update(state="error", error=str(e), at=int(time.time()))
             _log("warn", f"{kind} 失败：{e}")
         except Exception as e:
+            _last_fail = time.time()
             with _job_lock:
                 job.update(state="error", error=f"{type(e).__name__}: {e}",
                            at=int(time.time()))

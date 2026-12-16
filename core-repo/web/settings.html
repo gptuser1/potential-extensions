@@ -174,9 +174,15 @@ async function loadAll(){
     EXT_SIG = extSig(EXTS);
     render();
     if(ST && ST.job && ST.job.state === 'running') startPoll();
-    else if(!ST || !ST.config || !ST.cache || !ST.cache.ready ||
-            (Date.now() / 1000 - (ST.cache.at || 0)) > 60){
-      refresh(null, true);
+    else {
+      const cooling = ST && ST.retry_after && ST.retry_after > Date.now() / 1000;
+      if(cooling){
+        const sec = Math.ceil(ST.retry_after - Date.now() / 1000);
+        toast('仓库暂时不可用，' + sec + ' 秒后重试；可手动点刷新', 2600);
+      }else if(!ST || !ST.config || !ST.cache || !ST.cache.ready ||
+              (Date.now() / 1000 - (ST.cache.at || 0)) > 60){
+        refresh(null, true);
+      }
     }
   }catch(e){
     $('root').innerHTML = `<div class="snote">读取失败：${esc(e.message)}</div>`;

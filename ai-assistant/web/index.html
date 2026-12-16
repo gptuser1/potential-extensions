@@ -42,20 +42,23 @@
   .hint{color:var(--mut);font-size:12.5px}
   .err{color:var(--danger)}
 
-  /* ---- Top bar: two rows (history/title/new · usage/model) ---- */
-  #sbar{flex-shrink:0;display:grid;grid-template-columns:auto 1fr auto;
-    grid-template-areas:"hist title new" "usage usage model";
-    align-items:center;gap:8px 10px;padding:10px 14px calc(10px);
+  /* ---- App bar: single row, icon-driven (App Shell top nav) ---- */
+  #sbar{flex-shrink:0;display:flex;align-items:center;gap:6px;padding:10px 12px;
     background:var(--surface);border-bottom:1px solid var(--border)}
-  #histbtn{grid-area:hist;min-width:var(--tap);min-height:38px;display:flex;align-items:center;gap:6px}
-  #sbar .title{grid-area:title;font-size:14px;font-weight:600;color:var(--fg);
-    overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 2px}
-  #snew{grid-area:new;min-height:38px;display:flex;align-items:center;gap:5px;color:var(--accent-2);border-color:var(--border-2)}
-  #usagebtn{grid-area:usage;justify-self:start;min-height:34px;padding:4px 11px;font:600 12px var(--mono);
-    color:var(--mut);background:var(--bg);border:1px solid var(--border);border-radius:999px;white-space:nowrap}
-  #sbar .model-chip{grid-area:model;justify-self:end;max-width:150px;min-height:34px;padding:4px 12px;
-    overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--accent-2);
-    background:var(--accent-weak);border-color:rgba(139,124,246,.4);border-radius:999px}
+  .bar-icon{min-width:var(--tap);min-height:var(--tap);display:grid;place-items:center;padding:0;
+    background:transparent;border-color:transparent}
+  .bar-icon:hover{background:var(--surface-2);border-color:var(--border)}
+  .bar-center{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:2px}
+  #sbar .title{max-width:100%;font-size:14px;font-weight:600;color:var(--fg);
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .model-sub{max-width:100%;background:transparent;border:0;color:var(--accent-2);
+    font-size:11.5px;padding:2px 8px;min-height:24px;display:inline-flex;align-items:center;
+    gap:5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .model-sub::after{content:'';width:5px;height:5px;flex:none;
+    border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;
+    transform:rotate(45deg) translateY(-2px)}
+  #usagebtn{min-height:32px;padding:4px 10px;font:600 11.5px var(--mono);color:var(--mut);
+    background:var(--bg);border:1px solid var(--border);border-radius:999px;white-space:nowrap}
 
   /* ---- Message list ---- */
   #log{flex:1;min-height:0;overflow-y:auto;padding:16px 14px;display:flex;flex-direction:column;gap:4px;
@@ -112,10 +115,10 @@
   #bar{flex-shrink:0;display:flex;align-items:center;gap:10px;padding:10px 14px calc(10px + env(safe-area-inset-bottom));
     background:var(--surface);border-top:1px solid var(--border)}
   #in{flex:1;min-width:0;background:var(--bg);border:1px solid var(--border-2);border-radius:var(--r);padding:12px 14px}
-  #send,#gear{width:var(--tap);height:var(--tap);flex:none;display:grid;place-items:center;border-radius:var(--r);padding:0}
+  #send{width:var(--tap);height:var(--tap);flex:none;display:grid;place-items:center;border-radius:var(--r);padding:0}
   #send{background:var(--accent);border-color:transparent;color:#fff}
   #send:hover{background:var(--accent-2)}
-  #send svg,#gear svg{width:20px;height:20px}
+  #send svg{width:20px;height:20px}
 
   /* ---- Bottom-sheet modals (settings / models / usage / history) ---- */
   .sheet-mask{position:fixed;inset:0;background:rgba(3,6,14,.66);display:none;align-items:flex-end;
@@ -139,6 +142,18 @@
   #panel > .sheet-body{overflow-y:auto;flex:1;min-height:0;padding:4px 18px 18px;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
   #panel .sheet-head{padding:16px 18px 12px}
   #panel .sheet-foot{flex:none;padding:12px 18px 16px;border-top:1px solid var(--border);background:var(--surface)}
+  /* segmented tabs: progressive disclosure for settings */
+  .set-tabs{display:flex;gap:2px;padding:0 12px;background:var(--surface);
+    border-bottom:1px solid var(--border);flex:none;overflow-x:auto;scrollbar-width:none}
+  .set-tabs::-webkit-scrollbar{display:none}
+  .set-tab{flex:none;white-space:nowrap;background:transparent;border:0;border-bottom:2px solid transparent;
+    border-radius:0;padding:10px 12px;color:var(--mut);font-size:12.5px;min-height:42px}
+  .set-tab:hover{background:transparent;color:var(--fg-2)}
+  .set-tab.active{color:var(--accent-2);border-bottom-color:var(--accent);font-weight:650}
+  .set-panel{display:none}
+  .set-panel.active{display:block}
+  .empty-chat.need-setup{cursor:pointer;border:1px dashed var(--border-2);border-radius:var(--r)}
+  .empty-chat.need-setup:hover{background:var(--surface)}
 
   /* form groups */
   .group{padding:12px 0;border-bottom:1px solid var(--border)}
@@ -245,17 +260,19 @@
 </head>
 <body>
 <header id="sbar">
-  <button id="histbtn" title="历史对话" aria-label="历史对话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg><span>历史</span></button>
-  <span class="title" id="stitle">新对话</span>
+  <button id="histbtn" class="bar-icon" title="历史对话" aria-label="历史对话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg></button>
+  <div class="bar-center">
+    <span class="title" id="stitle">新对话</span>
+    <button id="modelbtn" class="model-sub" title="切换模型">模型</button>
+  </div>
   <button id="usagebtn" title="用量" aria-label="查看今日用量">-- / 10K</button>
-  <button id="modelbtn" class="model-chip" title="模型">模型</button>
-  <button id="snew" title="新建对话" aria-label="新建对话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg><span>新对话</span></button>
+  <button id="snew" class="bar-icon" title="新建对话" aria-label="新建对话"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button>
+  <button id="gear" class="bar-icon" title="设置" aria-label="设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9.1a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34H9.1a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.09a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></svg></button>
 </header>
 
 <main id="log"><div class="empty-chat"><div class="spark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.7 1.8L21.5 17l-1.8.7L19 19l-.7-1.3L16.5 17l1.8-.2z"/></svg></div><b>说需求，如「画一下 y=x²」</b><span>助手会生成脚本，你决定是否执行</span></div></main>
 
 <footer id="bar">
-  <button id="gear" title="设置" aria-label="设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9.1a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34H9.1a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.09a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></svg></button>
   <input id="in" placeholder="输入需求…" autocomplete="off">
   <button id="send" title="发送" aria-label="发送"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg></button>
 </footer>
@@ -263,9 +280,15 @@
 <div id="mask" class="sheet-mask">
   <div id="panel" role="dialog" aria-label="AI 助手设置">
     <div class="sheet-head"><h3>AI 助手设置</h3><button type="button" id="xclose" class="x" aria-label="关闭"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>
+    <div class="set-tabs" role="tablist">
+      <button type="button" class="set-tab active" data-tab="account" role="tab">账户</button>
+      <button type="button" class="set-tab" data-tab="model" role="tab">模型</button>
+      <button type="button" class="set-tab" data-tab="gen" role="tab">生成</button>
+      <button type="button" class="set-tab" data-tab="docs" role="tab">文档</button>
+      <button type="button" class="set-tab" data-tab="adv" role="tab">高级</button>
+    </div>
     <div class="sheet-body">
-      <section class="group">
-        <h4 class="group-title">账户</h4>
+      <section class="set-panel active" data-panel="account">
         <label>主用账户发起请求；可添加多个</label>
         <div id="acctList"></div>
         <button type="button" id="acctAdd" class="acct-add">＋ 新增账户</button>
@@ -277,14 +300,8 @@
             <option value="cloudflare">Cloudflare Workers AI</option>
             <option value="openai">OpenAI 兼容（硅基流动等）</option>
           </select>
-          <div id="acct_cf_fields">
-            <label>Account ID</label>
-            <input id="acct_account_id" placeholder="32 位账户 ID" spellcheck="false">
-          </div>
-          <div id="acct_openai_fields" style="display:none">
-            <label>Base URL</label>
-            <input id="acct_base_url" placeholder="https://api.siliconflow.cn/v1">
-          </div>
+          <div id="acct_cf_fields"><label>Account ID</label><input id="acct_account_id" placeholder="32 位账户 ID" spellcheck="false"></div>
+          <div id="acct_openai_fields" style="display:none"><label>Base URL</label><input id="acct_base_url" placeholder="https://api.siliconflow.cn/v1"></div>
           <label id="acct_key_label">API Token</label>
           <input id="acct_key" type="password" placeholder="cfut_…">
           <div class="hint" style="margin:8px 0 0">留空表示不改动已有密钥（编辑时）。</div>
@@ -295,15 +312,13 @@
         </div>
       </section>
 
-      <section class="group">
-        <h4 class="group-title">模型</h4>
+      <section class="set-panel" data-panel="model">
         <label>当前模型（在模型库中切换）</label>
         <div class="model-current" id="cfgModelCurrent">—</div>
         <button type="button" id="cfgModelChange" class="acct-add" style="margin-top:8px">浏览模型库…</button>
       </section>
 
-      <section class="group">
-        <h4 class="group-title">生成参数</h4>
+      <section class="set-panel" data-panel="gen">
         <label>最大生成 Token</label>
         <input id="cfg_max_tokens" placeholder="4096" inputmode="numeric" spellcheck="false">
         <label>思考 / 推理强度</label>
@@ -319,9 +334,7 @@
           <option value="false">关闭（只给清单，按需读）</option>
         </select>
         <label>工具结构化输出</label>
-        <select id="cfg_strict_tools">
-          <option value="true">开启</option><option value="false">关闭</option>
-        </select>
+        <select id="cfg_strict_tools"><option value="true">开启</option><option value="false">关闭</option></select>
         <label>流式输出</label>
         <select id="cfg_stream">
           <option value="true">开启（逐字显示思考与回复）</option>
@@ -329,22 +342,12 @@
         </select>
       </section>
 
-      <section class="group">
-        <h4 class="group-title">系统提示词</h4>
-        <label>整体可编辑；默认只有输出契约</label>
-        <textarea id="cfg_system_prompt" rows="5" spellcheck="false"></textarea>
-      </section>
-
-      <section class="group">
-        <h4 class="group-title">参考文档</h4>
+      <section class="set-panel" data-panel="docs">
         <label>勾选的 vfs .md 会暴露给模型</label>
         <div id="docList"></div>
         <button type="button" id="docAdd" class="acct-add" style="margin-top:8px">＋ 从 vfs 添加文档</button>
         <div id="docBrowser" class="doc-browser" style="display:none">
-          <div class="nav">
-            <button type="button" id="docUp">↑ 上级</button>
-            <span class="p" id="docPath">/</span>
-          </div>
+          <div class="nav"><button type="button" id="docUp">↑ 上级</button><span class="p" id="docPath">/</span></div>
           <div id="docBrowseList" style="max-height:200px;overflow:auto;margin-top:6px"></div>
         </div>
         <div id="docEditor" class="doc-editor" style="display:none">
@@ -356,19 +359,17 @@
         </div>
       </section>
 
-      <section class="group">
-        <h4 class="group-title">脚本目录</h4>
-        <label>vfs 虚拟路径，点选不手输</label>
+      <section class="set-panel" data-panel="adv">
+        <label>系统提示词（整体可编辑；默认只有输出契约）</label>
+        <textarea id="cfg_system_prompt" rows="6" spellcheck="false"></textarea>
+        <label>脚本目录（vfs 虚拟路径，点选不手输）</label>
         <input id="cfg_script_dir" type="hidden" value="/home/scripts">
         <div class="dirpick">
           <div class="cur" id="dirCur">/home/scripts</div>
           <button type="button" id="dirPick">选择目录</button>
         </div>
         <div id="dirBrowser" class="dir-browser" style="display:none">
-          <div class="nav">
-            <button type="button" id="dirUp">↑ 上级</button>
-            <span class="p" id="dirPath">/</span>
-          </div>
+          <div class="nav"><button type="button" id="dirUp">↑ 上级</button><span class="p" id="dirPath">/</span></div>
           <div id="dirList" class="list" style="max-height:200px;overflow:auto"></div>
           <div class="browser-foot"><button type="button" id="dirUse" style="background:var(--accent);border-color:transparent;color:#fff">选此目录</button></div>
         </div>
@@ -1245,6 +1246,17 @@ document.getElementById('umask').addEventListener('click', e=>{
   if (e.target === document.getElementById('umask')) document.getElementById('umask').classList.remove('show');
 });
 
+// ---- 设置页分段导航：一次只暴露一组，避免超长滚动 ----
+document.querySelectorAll('.set-tab').forEach(function(t){
+  t.onclick = function(){
+    document.querySelectorAll('.set-tab').forEach(function(x){ x.classList.toggle('active', x === t); });
+    document.querySelectorAll('.set-panel').forEach(function(p){
+      p.classList.toggle('active', p.dataset.panel === t.dataset.tab);
+    });
+    var b = panelEl.querySelector('.sheet-body'); if (b) b.scrollTop = 0;
+  };
+});
+
 // 启动：恢复会话列表（自动打开最近一条并回放正文），未配 key 时给提示
 (async ()=>{
   await loadSessions(true);
@@ -1254,7 +1266,13 @@ document.getElementById('umask').addEventListener('click', e=>{
   currentModelId = cfg.model || '';
   updateModelBtn();
   if (!cfg.has_api_key){
-    add('assistant', '<span class="hint">首次使用请点设置添加一个账户（Token / Key），否则请求会失败。</span>');
+    const ec = log.querySelector('.empty-chat');
+    if (ec){
+      ec.classList.add('need-setup');
+      const sub = ec.querySelector('span');
+      if (sub) sub.textContent = '点右上角设置添加账户后即可开始';
+      ec.onclick = function(){ try { openSettings(); } catch(e){} };
+    }
   }
   refreshUsage();
 })();

@@ -23,6 +23,13 @@ let ST = null;       // /state 返回
 let EXTS = [];       // /api/exts 的 exts
 let PKGS = [];       // /api/exts 的 pkgInstalled
 let POLLING = null;
+let EXT_SIG = '';       // 上次同步到的扩展列表签名，用来判断是否真需要通知父页刷新
+
+function extSig(list){
+  return (list || []).map(e => [
+    e.id, e.version, e.enabled, e.state
+  ].join('|')).sort().join(';');
+}
 
 function toast(msg, ms){
   const t = $('toast');
@@ -164,6 +171,7 @@ async function loadAll(){
     const d = await jget('/api/exts');
     EXTS = d.exts || [];
     PKGS = d.pkgInstalled || [];
+    EXT_SIG = extSig(EXTS);
     render();
     if(ST && ST.job && ST.job.state === 'running') startPoll();
     else if(!ST || !ST.config || !ST.cache || !ST.cache.ready ||
@@ -302,8 +310,12 @@ async function reloadAfter(){
     EXTS = d.exts || [];
     PKGS = d.pkgInstalled || [];
     render();
-    // 通知父页（设置页/桌面）刷新扩展列表与桌面图标；父页会重绘管理面板。
-    if(window.parent && typeof window.parent.manageLoad === 'function'){
+    // 只有扩展列表真的变了才通知父页。刷新清单本身不改变已装扩展，
+    // 无条件通知会让父页重建 slot iframe，表现为整个设置页闪一下。
+    const sig = extSig(EXTS);
+    const changed = sig !== EXT_SIG;
+    EXT_SIG = sig;
+    if(changed && window.parent && typeof window.parent.manageLoad === 'function'){
       setTimeout(() => {
         try { window.parent.manageLoad(); } catch(_){}
       }, 600);

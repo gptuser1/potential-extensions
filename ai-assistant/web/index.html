@@ -431,8 +431,10 @@ function showUsage(el, u, rounds){
   const n = v => Number(v || 0).toFixed(3);
   const lines = (rounds||[]).map((r,i)=>
     '第'+(i+1)+'轮 输入'+r.prompt_tokens+' / 输出'+r.completion_tokens+
+    (r.cached_tokens ? ' · 缓存命中 '+r.cached_tokens : '')+
     (r.neurons ? ' · 神经元 '+n(r.neurons) : ''));
   lines.push('合计 输入'+u.prompt_tokens+' / 输出'+u.completion_tokens+' / 共'+u.total_tokens+' tokens'+
+    (u.cached_tokens ? ' · 缓存命中 '+u.cached_tokens : '')+
     (u.neurons ? ' · 神经元 '+n(u.neurons) : ''));
   el.textContent = lines.join('\n');
   el.style.display = '';

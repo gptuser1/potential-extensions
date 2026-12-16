@@ -71,7 +71,7 @@ DEFAULTS = {
     "thinking_level": "off",       # 统一思考档位：off / default / low / medium / high
     "strict_tools": "true",
     "stream": "true",
-    "history_turns": "6",                  # 滑动窗口：保留最近 N 轮完整对话，更早的压成摘要
+    "history_turns": "6",                  # 历史窗口：旧轮按 N 轮成块折叠成摘要，块内追加
     # 文档内嵌模式：开=勾选文档的全文拼进 system；关=只给清单，模型用 read_doc 按需读。
     "embed_docs": "true",
     "system_prompt": DEFAULT_SYSTEM_PROMPT,  # 用户可整体编辑；默认只有输出契约
@@ -102,11 +102,12 @@ def _add_usage(job, u):
         "prompt_tokens": int(u.get("prompt_tokens", 0)),
         "completion_tokens": int(u.get("completion_tokens", 0)),
         "total_tokens": int(u.get("total_tokens", 0)),
+        "cached_tokens": int(u.get("cached_tokens", 0)),
         "neurons": round(float(u.get("neurons") or 0), 4),
     })
     acc = job.get("usage") or {"prompt_tokens": 0, "completion_tokens": 0,
-                               "total_tokens": 0, "neurons": 0.0}
-    for k in ("prompt_tokens", "completion_tokens", "total_tokens"):
+                               "total_tokens": 0, "cached_tokens": 0, "neurons": 0.0}
+    for k in ("prompt_tokens", "completion_tokens", "total_tokens", "cached_tokens"):
         acc[k] = int(acc.get(k, 0)) + int(u.get(k, 0))
     acc["neurons"] = round(float(acc.get("neurons") or 0)
                            + float(u.get("neurons") or 0), 4)
@@ -215,19 +216,26 @@ def _turn_brief(turn):
 
 
 def _window_history(history, keep):
-    """滑动窗口：只带最近 keep 轮完整对话，更早的压成一条摘要消息。
+    """历史窗口：旧轮按 keep 的整数倍成块折叠，不再每轮重算滑动摘要。
+
+    每轮重算摘要会让 messages 开头的变化导致整段对话前缀失效（Workers AI
+    前缀缓存按 token 精确匹配开头）。这里只在跨过块边界时折叠一次，块内
+    其余轮次只把新对话追加在尾部，前缀逐轮保持不变，缓存可命中。
 
     与第一层正交：第一层 _compact_history 在存盘时去掉文档原文；本函数在
-    拼 messages 时按轮裁剪，两者都不额外调用大模型，纯规则处理。存盘的
-    session history 仍是完整的（经第一层瘦身），不影响前端回放历史。
+    拼 messages 时按轮裁剪，两者都不额外调用大模型，纯规则处理。
 
     摘要用一条 user 消息承载并明确标注"非当前提问"，避免模型误当成新指令。
     """
     turns = _history_turns(history)
-    if not turns or len(turns) <= keep:
+    if not turns:
         return history
-    old = turns[:-keep]
-    recent = turns[-keep:]
+    keep = max(1, int(keep))
+    folded = ((len(turns) - keep) // keep) * keep
+    if folded <= 0:
+        return history
+    old = turns[:folded]
+    recent = turns[folded:]
     lines = [_turn_brief(t) for t in old]
     summary = ("[以下是此前 %d 轮对话的摘要，仅供了解上下文，不是当前提问]\n" % len(old)
                + "\n".join("%d. %s" % (i + 1, line) for i, line in enumerate(lines)))
@@ -505,7 +513,7 @@ def _conf(ctx):
                         not in ("0", "false", "no", "off"),
         # 流式输出：开=逐 chunk 渲染思考/正文；关=等非流式完整响应。
         "stream": str(g("stream") or "true").lower() not in ("0", "false", "no", "off"),
-        # 历史窗口轮数：拼 messages 时只带最近 N 轮完整对话，更早的压成摘要。
+        # 历史窗口轮数：旧轮按 N 轮成块折叠摘要，块内新轮追加在尾部以保持前缀稳定。
         # clamp 到 2~50，防止填 0/负数把上下文清空或填超大省不下 token。
         "history_turns": min(HISTORY_TURNS_MAX, max(
             HISTORY_TURNS_MIN, _norm_pos_int(g("history_turns"), int(DEFAULTS["history_turns"])))),
@@ -1039,6 +1047,7 @@ def _run_agent(ctx, job, user_text, history):
     """在后台线程跑。job 是 _jobs[job_id]，实时写回状态供前端轮询。"""
     try:
         cfg = _conf(ctx)
+        cfg["session_id"] = str(job.get("session_id") or "")
         if not cfg["api_key"]:
             job.update(state="error", error="未配置 API Key，请到设置页填写")
             return
@@ -1047,8 +1056,8 @@ def _run_agent(ctx, job, user_text, history):
         # 不支持工具调用的模型强制内嵌文档：既不发 tools，也不会陷入工具循环。
         embed = cfg["embed_docs"] or not caps.get("tools", True)
         messages = [{"role": "system", "content": _system_prompt(ctx, cfg)}]
-        # 滑动窗口：只带最近 N 轮完整对话，更早的压成摘要（零 token 成本）。
-        # 传进来的 history 已在上一轮存盘时经 _compact_history 瘦身，这里再按轮裁剪。
+        # 历史窗口：旧轮按块折叠成摘要，块内新轮只追加在尾部（前缀缓存友好）。
+        # 传进来的 history 已在上一轮存盘时经 _compact_history 瘦身，这里再按块折叠。
         messages += _window_history(history, cfg["history_turns"])
         messages.append({"role": "user", "content": user_text})
         job["steps"] = []              # 逐轮过程轨迹：让前端能看到每轮在做什么
@@ -1254,7 +1263,8 @@ def setup(ctx):
         job_id = uuid.uuid4().hex
         job = {"state": "running",
                "content": "", "reasoning": "",
-               "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+               "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0,
+                         "cached_tokens": 0},
                "usage_rounds": [],
                "session_id": sid, "history_in": history_in}
         _jobs[job_id] = job

@@ -113,6 +113,15 @@ def _norm_usage(u):
         out["neurons"] = float(u.get("neurons") or 0)
     except (TypeError, ValueError):
         out["neurons"] = 0.0
+    # 前缀缓存命中的输入 token（OpenAI 风格 prompt_tokens_details.cached_tokens）。
+    details = u.get("prompt_tokens_details")
+    cached = 0
+    if isinstance(details, dict):
+        try:
+            cached = int(details.get("cached_tokens") or 0)
+        except (TypeError, ValueError):
+            cached = 0
+    out["cached_tokens"] = cached
     return out
 
 
@@ -283,6 +292,14 @@ class CloudflareProvider(BaseProvider):
         if not model:
             raise RuntimeError("未配置模型，请到设置页填写（如 @cf/ibm-granite/granite-4.0-h-micro）")
         return "%s/%s/ai/run/%s" % (CF_API_ROOT, account, model)
+
+    def headers(self, cfg):
+        """带上会话亲和头：同一会话的请求路由到同一模型实例，前缀缓存才可能命中。"""
+        headers = super().headers(cfg)
+        sid = str(cfg.get("session_id") or "").strip()
+        if sid:
+            headers["x-session-affinity"] = sid
+        return headers
 
     def choices(self, data):
         if data.get("success") is False:

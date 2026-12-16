@@ -110,24 +110,25 @@
   #mpanel .mhead h3{margin:0;font-size:15px}
   #mpanel .mhead button{margin-left:auto;background:#2a2a3d;color:var(--fg);border:1px solid #333;border-radius:8px;padding:6px 12px;font-size:12px}
   #mpanel h4{font-size:12px;color:var(--mut);margin:14px 2px 8px;font-weight:600}
-  .mcard{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--bg);border:1px solid #333;border-radius:11px;padding:10px;margin-bottom:8px}
+  .mcard{background:var(--bg);border:1px solid #333;border-radius:11px;padding:11px;margin-bottom:8px}
   .mcard.active{border-color:var(--ac);box-shadow:0 0 0 1px rgba(124,92,255,.25) inset}
-  .mcard .mi{flex:1;min-width:150px}
-  .mcard .mi b{font-size:14px;font-weight:600}
-  .mcard .mid{font:11px/1.4 monospace;color:var(--mut);margin-top:2px;overflow-wrap:anywhere}
-  .mtags{display:flex;gap:4px;flex-wrap:wrap;margin-top:5px}
+  .mhead{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .mhead b{font-size:14px;font-weight:600}
+  .mtags{display:flex;gap:4px;flex-wrap:wrap}
   .mtags span{font-size:10px;color:#b9a8ff;background:#2a2440;border:1px solid #4a3d7a;border-radius:6px;padding:1px 6px}
-  .mprice{display:grid;grid-template-columns:auto auto;gap:2px 10px;font:11px/1.5 monospace;color:var(--mut);white-space:nowrap}
-  .mprice b{color:var(--fg);font-weight:500}
-  .macts{display:flex;flex-direction:column;gap:5px;align-items:stretch}
-  .macts button{background:#2a2a3d;color:var(--fg);border:1px solid #333;border-radius:8px;padding:6px 10px;font-size:12px;white-space:nowrap}
-  .macts button.add,.macts button.use{background:var(--ac);color:#fff;border-color:var(--ac)}
+  .mprice{display:flex;gap:16px;font-size:12px;color:var(--mut);margin-top:7px}
+  .mprice b{color:var(--fg);font-weight:600}
+  .macts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:9px}
+  .macts button{background:#2a2a3d;color:var(--fg);border:1px solid #333;border-radius:8px;padding:7px 4px;font-size:12px}
+  .macts button.use{background:var(--ac);color:#fff;border-color:var(--ac)}
   .macts button:disabled{opacity:.55}
-  .macts .mdel{background:transparent;color:var(--mut);border:0;padding:2px}
-  .mcustom{margin-top:12px;border-top:1px solid #2a2a38;padding-top:10px}
-  .mcustom .row{display:flex;gap:8px;align-items:center;margin-top:6px}
-  .mcustom input,.mcustom select{flex:1;min-width:0;background:var(--bg);color:var(--fg);border:1px solid #333;border-radius:8px;padding:8px;font:12px monospace}
-  .mcustom button{background:#2a2a3d;color:var(--fg);border:1px solid #333;border-radius:8px;padding:8px 12px;font-size:12px}
+  .macts button.del{color:#ff9a9a}
+  #mform{margin:10px 0;border:1px solid #3a3550;border-radius:10px;padding:10px;background:#17171f}
+  #mform label{display:block;font-size:11px;color:var(--mut);margin:6px 0 3px}
+  #mform input,#mform select{width:100%;background:var(--bg);color:var(--fg);border:1px solid #333;border-radius:8px;padding:7px;font:12px monospace}
+  #mform .row{display:flex;gap:8px;margin-top:10px}
+  #mform .row button{flex:1;background:#2a2a3d;color:var(--fg);border:1px solid #333;border-radius:8px;padding:8px;font-size:12px}
+  #mform .row button.primary{background:var(--ac);color:#fff;border-color:var(--ac)}
   .model-current{background:var(--bg);border:1px solid #333;border-radius:8px;padding:9px;font:12px monospace;color:var(--fg);overflow-wrap:anywhere}
   /* 消息区：独占中间、可滚动；首条消息推到底部，后续向上增长 */
   #log{flex:1;min-height:0;overflow-y:auto;padding:10px 16px;display:flex;flex-direction:column}
@@ -260,21 +261,23 @@
 
 <div id="mmask">
   <div id="mpanel">
-    <div class="mhead"><h3>模型库</h3><button type="button" id="mclose">关闭</button></div>
+    <div class="mhead"><h3>模型列表</h3><button type="button" id="mclose">关闭</button></div>
     <div id="tipModel" class="hint" style="display:none;margin-bottom:8px"></div>
-    <h4>已添加</h4>
-    <div id="myModels"></div>
-    <h4>全部模型</h4>
-    <div id="modelList"></div>
-    <div class="mcustom">
-      <div class="hint">添加自定义模型 ID（费用未知时显示「—」）</div>
+    <button type="button" id="madd" class="acct-add">＋ 添加模型</button>
+    <div id="mform" style="display:none">
+      <label>名称</label><input id="mfLabel" placeholder="如 GPT-OSS 20B">
+      <label>标签（逗号分隔）</label><input id="mfTags" placeholder="推理, 工具调用">
+      <label>输入 USD/M</label><input id="mfPriceIn" inputmode="decimal" placeholder="0.2">
+      <label>输出 USD/M</label><input id="mfPriceOut" inputmode="decimal" placeholder="0.3">
+      <label>模型 ID（编辑时不可改）</label><input id="mfId" placeholder="@cf/厂商/模型" spellcheck="false">
+      <label>供应商</label>
+      <select id="mfProvider"><option value="cloudflare">Cloudflare</option><option value="openai">OpenAI 兼容</option></select>
       <div class="row">
-        <input id="mcustomId" placeholder="@cf/厂商/模型 或 OpenAI 模型 ID" spellcheck="false">
-        <input id="mcustomLabel" placeholder="显示名称（可选）" style="max-width:130px">
-        <select id="mcustomProvider" style="max-width:110px"><option value="cloudflare">CF</option><option value="openai">OA</option></select>
-        <button type="button" id="mcustomAdd">添加</button>
+        <button type="button" id="mfCancel">取消</button>
+        <button type="button" id="mfSave" class="primary">保存</button>
       </div>
     </div>
+    <div id="modelList" style="margin-top:10px"></div>
   </div>
 </div>
 
@@ -643,81 +646,48 @@ panelEl.addEventListener('focusin', e=>{
 });
 function resetViewport(){ mask.style.top = ''; mask.style.height = ''; }
 
-// 模型库：平铺卡片 + 添加 / 使用 / 自定义；不再在设置里用下拉框。
-let allProviders = [];
+// 模型列表：卡片只显示名称、标签、输入输出 USD/M；ID 与费用编辑放进表单。
+let modelList = [];
 let currentModelId = '';
-let modelFavorites = [];
-let customModels = [];
+let editingModel = '';
 
-function allModels(){
-  const out = [];
-  for (const p of (allProviders || [])){
-    for (const m of (p.models || []))
-      out.push(Object.assign({provider:p.key, providerLabel:p.label}, m));
-  }
-  for (const c of (customModels || [])){
-    out.push({
-      id:c.id, label:c.label || c.id, provider:c.provider,
-      providerLabel:c.provider === 'openai' ? 'OpenAI 兼容' : 'Cloudflare',
-      price_in:null, price_out:null, neurons_in:null, neurons_out:null,
-      tags:['自定义'], custom:true,
-    });
-  }
-  return out;
-}
-function findModel(id){ return allModels().find(m => m.id === id); }
-function fmtRate(v){
+function fmtPrice(v){
   if (v === null || v === undefined || v === '') return '—';
   const n = Number(v);
   if (!isFinite(n)) return '—';
-  const s = (n < 0.01 ? n.toFixed(6) : n.toFixed(4)).replace(/0+$/, '').replace(/\.$/, '');
-  return s;
+  return String(Number(n.toFixed(6)));
 }
 function modelCard(m){
   const active = m.id === currentModelId;
-  const faved = modelFavorites.indexOf(m.id) >= 0;
   const tags = (m.tags || []).map(t => '<span>' + esc(t) + '</span>').join('');
-  let acts;
-  if (active) acts = '<button class="add" disabled>当前</button>';
-  else if (faved) acts = '<button class="use">使用</button><button class="mdel">移除</button>';
-  else acts = '<button class="add">添加</button>';
   return '<div class="mcard' + (active ? ' active' : '') + '" data-id="' + esc(m.id) + '">' +
-    '<div class="mi"><b>' + esc(m.label || m.id) + '</b>' +
-      '<div class="mid">' + esc(m.id) + ' · ' + esc(m.providerLabel || m.provider || '') + '</div>' +
-      '<div class="mtags">' + tags + '</div></div>' +
-    '<div class="mprice">' +
-      '<span>输入 <b>$' + fmtRate(m.price_in) + '/M</b></span>' +
-      '<span>输出 <b>$' + fmtRate(m.price_out) + '/M</b></span>' +
-      '<span>神经元/输入 <b>' + fmtRate(m.neurons_in) + '</b></span>' +
-      '<span>神经元/输出 <b>' + fmtRate(m.neurons_out) + '</b></span>' +
-    '</div><div class="macts">' + acts + '</div></div>';
+    '<div class="mhead"><b>' + esc(m.label || m.id) + '</b>' +
+      '<span class="mtags">' + tags + '</span></div>' +
+    '<div class="mprice"><span>输入 <b>$' + fmtPrice(m.price_in) + '/M</b></span>' +
+      '<span>输出 <b>$' + fmtPrice(m.price_out) + '/M</b></span></div>' +
+    '<div class="macts">' +
+      '<button class="use"' + (active ? ' disabled' : '') + '>' +
+        (active ? '当前' : '使用') + '</button>' +
+      '<button class="edit">编辑</button><button class="del">删除</button>' +
+    '</div></div>';
 }
 function renderModels(){
-  const models = allModels();
-  const faved = models.filter(m => modelFavorites.indexOf(m.id) >= 0 || m.id === currentModelId);
-  const rest = models.filter(m => faved.indexOf(m) < 0);
-  document.getElementById('myModels').innerHTML = faved.length
-    ? faved.map(modelCard).join('') : '<div class="hint">还没有添加模型，点下面的「添加」。</div>';
-  document.getElementById('modelList').innerHTML = rest.length
-    ? rest.map(modelCard).join('') : '<div class="hint">全部模型都已添加。</div>';
-  document.querySelectorAll('#myModels .mcard, #modelList .mcard').forEach(card => {
+  document.getElementById('modelList').innerHTML = modelList.length
+    ? modelList.map(modelCard).join('') : '<div class="hint">模型列表为空，点「添加模型」。</div>';
+  document.querySelectorAll('#modelList .mcard').forEach(card => {
     const id = card.dataset.id;
-    const m = findModel(id);
-    const add = card.querySelector('.add:not(:disabled)');
-    if (add) add.onclick = async () => {
-      try {
-        await modelAction('favorite', id, {add:true});
-        showModelTip('已添加：' + (m ? m.label : id));
-      } catch(e){ showModelTip('添加失败：' + e.message); }
+    const m = modelList.find(x => x.id === id);
+    card.querySelector('.use').onclick = () =>
+      modelAction('active', id).catch(e => showModelTip(e.message));
+    card.querySelector('.edit').onclick = () => showForm(m);
+    card.querySelector('.del').onclick = () => {
+      if (!confirm('从列表删除「' + (m ? m.label : id) + '」？')) return;
+      modelAction('delete', id).catch(e => showModelTip(e.message));
     };
-    const use = card.querySelector('.use');
-    if (use) use.onclick = () => modelAction('active', id).catch(e => showModelTip(e.message));
-    const del = card.querySelector('.mdel');
-    if (del) del.onclick = () => modelAction('favorite', id, {add:false}).catch(e => showModelTip(e.message));
   });
 }
 function updateModelBtn(){
-  const m = findModel(currentModelId);
+  const m = modelList.find(x => x.id === currentModelId);
   const btn = document.getElementById('modelbtn');
   const label = m ? (m.label || m.id) : '模型';
   btn.textContent = label.length > 12 ? label.slice(0, 12) + '…' : label;
@@ -730,29 +700,39 @@ function showModelTip(msg){
   el.textContent = msg || '';
   el.style.display = msg ? 'block' : 'none';
 }
+function showForm(m){
+  editingModel = m ? m.id : '';
+  document.getElementById('mfId').value = m ? m.id : '';
+  document.getElementById('mfId').disabled = !!m;
+  document.getElementById('mfLabel').value = m ? (m.label || '') : '';
+  document.getElementById('mfTags').value = m ? (m.tags || []).join(', ') : '';
+  document.getElementById('mfPriceIn').value = m && m.price_in != null ? m.price_in : '';
+  document.getElementById('mfPriceOut').value = m && m.price_out != null ? m.price_out : '';
+  document.getElementById('mfProvider').value = m ? (m.provider || 'cloudflare') : 'cloudflare';
+  document.getElementById('mform').style.display = 'block';
+  showModelTip('');
+}
+function hideForm(){ document.getElementById('mform').style.display = 'none'; }
 async function modelAction(action, model, extra){
   const body = Object.assign({action, model}, extra || {});
   const d = await api('models', {
     method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)
   });
   if (!d.ok) throw new Error(d.error || '操作失败');
-  allProviders = d.providers || allProviders;
+  modelList = d.models || [];
   currentModelId = d.model || currentModelId;
-  modelFavorites = d.model_favorites || [];
-  customModels = d.custom_models || [];
   renderModels();
   updateModelBtn();
   return d;
 }
 async function openModels(){
   showModelTip('');
+  hideForm();
   try {
     const c = await api('config');
     const cfg = c.config || {};
-    allProviders = cfg.providers || [];
+    modelList = cfg.models || [];
     currentModelId = cfg.model || '';
-    modelFavorites = cfg.model_favorites || [];
-    customModels = cfg.custom_models || [];
     renderModels();
     updateModelBtn();
   } catch(e){ showModelTip('读取模型失败：' + e.message); }
@@ -766,17 +746,22 @@ document.getElementById('mclose').onclick = closeModels;
 document.getElementById('mmask').addEventListener('click', e=>{
   if (e.target === document.getElementById('mmask')) closeModels();
 });
-document.getElementById('mcustomAdd').onclick = async () => {
-  const id = document.getElementById('mcustomId').value.trim();
-  const label = document.getElementById('mcustomLabel').value.trim();
-  const provider = document.getElementById('mcustomProvider').value;
-  if (!id){ showModelTip('请填模型 ID'); return; }
+document.getElementById('madd').onclick = () => showForm(null);
+document.getElementById('mfCancel').onclick = hideForm;
+document.getElementById('mfSave').onclick = async () => {
+  const id = document.getElementById('mfId').value.trim();
+  const label = document.getElementById('mfLabel').value.trim();
+  const tags = document.getElementById('mfTags').value.trim();
+  const price_in = document.getElementById('mfPriceIn').value.trim();
+  const price_out = document.getElementById('mfPriceOut').value.trim();
+  const provider = document.getElementById('mfProvider').value;
+  if (!id && !editingModel){ showModelTip('请填模型 ID'); return; }
   try {
-    await modelAction('custom', id, {label, provider});
-    document.getElementById('mcustomId').value = '';
-    document.getElementById('mcustomLabel').value = '';
-    showModelTip('已添加自定义模型：' + id);
-  } catch(e){ showModelTip('添加失败：' + e.message); }
+    await modelAction(editingModel ? 'update' : 'add', editingModel || id,
+      {label, tags, price_in, price_out, provider});
+    hideForm();
+    showModelTip(editingModel ? '已保存' : '已添加');
+  } catch(e){ showModelTip('保存失败：' + e.message); }
 };
 
 // ---- 账户管理：accounts [{id,name,provider,account_id,base_url,has_api_key}] ----
@@ -924,15 +909,12 @@ document.getElementById('dirUse').onclick = ()=>{
 async function openSettings(){
   let c; try { c = await api('config'); } catch(e){ tip.style.display='block'; tip.textContent='读取配置失败：'+e.message; mask.classList.add('show'); return; }
   const cfg = c.config || {};
-  allProviders = cfg.providers || [];
+  modelList = cfg.models || [];
   currentModelId = cfg.model || '';
-  modelFavorites = cfg.model_favorites || [];
-  customModels = cfg.custom_models || [];
   updateModelBtn();
   accounts = (cfg.accounts || []).map(a => Object.assign({}, a));  // 本地副本，编辑不影响回显源
   activeAccount = cfg.active_account || (accounts[0] ? accounts[0].id : '');
   renderAccounts();
-    // 模型下拉按主用账户供应商联动
   document.getElementById('acctForm').style.display = 'none';
   setVal('cfg_max_tokens', cfg.max_tokens || '4096');
   setVal('cfg_history_turns', cfg.history_turns || '6');
@@ -1084,10 +1066,8 @@ $doc('docEditSave').onclick = async function(){
   await loadSessions(true);
   const c = await api('config').catch(()=>({config:{}}));
   const cfg = c.config || {};
-  allProviders = cfg.providers || [];
+  modelList = cfg.models || [];
   currentModelId = cfg.model || '';
-  modelFavorites = cfg.model_favorites || [];
-  customModels = cfg.custom_models || [];
   updateModelBtn();
   if (!cfg.has_api_key){
     add('assistant', '<span class="hint">首次使用请点 ⚙ 添加一个账户（Token / Key），否则请求会失败。</span>');

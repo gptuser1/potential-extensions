@@ -76,8 +76,9 @@ DEFAULTS = {
     "embed_docs": "true",
     "system_prompt": DEFAULT_SYSTEM_PROMPT,  # 用户可整体编辑；默认只有输出契约
     "script_dir": DEFAULT_SCRIPT_DIR,
-    "model_favorites": [],   # 模型卡片里点「添加」后收藏的模型 id
-    "custom_models": [],     # 用户手添的模型 [{id,label,provider}]
+    "custom_models": [],     # 用户新增的模型 [{id,label,provider,tags,price_in,price_out}]
+    "model_overrides": {},   # 内置模型被编辑后的覆盖值，按 id 存
+    "model_deleted": [],     # 用户从列表里删掉的内置模型 id
 }
 
 # 历史窗口的轮数边界：太小会丢上下文，太大省不下 token
@@ -283,27 +284,115 @@ def _norm_model_id(value):
     return v
 
 
-def _norm_model_favorites(value):
+def _norm_model_list(value):
     out = []
     for item in (value if isinstance(value, list) else [])[:100]:
-        mid = _norm_model_id(item)
-        if mid and mid not in out:
-            out.append(mid)
+        v = str(item or "").strip()
+        if v and v not in out:
+            out.append(v[:160])
     return out
+
+
+def _norm_tags(value):
+    if isinstance(value, list):
+        parts = [str(x) for x in value[:12]]
+    else:
+        parts = re.split(r"[,，\s]+", str(value or ""))
+    out = []
+    for x in parts:
+        tag = " ".join(x.split())[:16]
+        if tag and tag not in out:
+            out.append(tag)
+    return out[:8]
+
+
+def _norm_price(value):
+    if value in (None, ""):
+        return None
+    try:
+        n = float(value)
+    except (TypeError, ValueError):
+        return None
+    return round(n, 6) if n >= 0 else None
 
 
 def _norm_custom_models(value):
     out = []
-    for item in (value if isinstance(value, list) else [])[:50]:
+    for item in (value if isinstance(value, list) else [])[:100]:
         row = item if isinstance(item, dict) else {}
         mid = _norm_model_id(row.get("id"))
         if not mid:
             continue
-        label = " ".join(str(row.get("label") or mid).split())[:48]
         provider = str(row.get("provider") or "cloudflare").strip().lower()
         if provider not in ("cloudflare", "openai"):
             provider = "cloudflare"
-        out.append({"id": mid, "label": label, "provider": provider})
+        out.append({
+            "id": mid,
+            "label": " ".join(str(row.get("label") or mid).split())[:48],
+            "provider": provider,
+            "tags": _norm_tags(row.get("tags")),
+            "price_in": _norm_price(row.get("price_in")),
+            "price_out": _norm_price(row.get("price_out")),
+        })
+    return out
+
+
+def _norm_model_overrides(value):
+    out = {}
+    raw = value if isinstance(value, dict) else {}
+    for key, item in list(raw.items())[:100]:
+        mid = _norm_model_id(key)
+        if not mid or not isinstance(item, dict):
+            continue
+        out[mid] = {
+            "label": " ".join(str(item.get("label") or mid).split())[:48],
+            "tags": _norm_tags(item.get("tags")),
+            "price_in": _norm_price(item.get("price_in")),
+            "price_out": _norm_price(item.get("price_out")),
+        }
+    return out
+
+
+def _neuron_rate(price):
+    """Workers AI 换算：USD/M ÷ 11 = neurons/token。"""
+    return round(price / 11.0, 6) if price else None
+
+
+def _public_models(raw):
+    """最终展示给前端的模型列表：内置 + 用户编辑/新增 - 用户删除。"""
+    deleted = set(_norm_model_list(raw.get("model_deleted")))
+    overrides = _norm_model_overrides(raw.get("model_overrides"))
+    customs = _norm_custom_models(raw.get("custom_models"))
+    out = []
+    seen = set()
+    for p in providersmod.all_providers():
+        for m in (p.get("models") or []):
+            mid = m.get("id")
+            if not mid or mid in deleted or mid in seen:
+                continue
+            seen.add(mid)
+            row = {
+                "id": mid,
+                "label": str(m.get("label") or mid),
+                "provider": p.get("key", ""),
+                "tags": list(m.get("tags") or []),
+                "price_in": m.get("price_in"),
+                "price_out": m.get("price_out"),
+                "builtin": True,
+            }
+            if mid in overrides:
+                row.update(overrides[mid])
+            row["neurons_in"] = _neuron_rate(row.get("price_in"))
+            row["neurons_out"] = _neuron_rate(row.get("price_out"))
+            out.append(row)
+    for c in customs:
+        if c["id"] in seen or c["id"] in deleted:
+            continue
+        row = dict(c)
+        row["builtin"] = False
+        row["neurons_in"] = _neuron_rate(row.get("price_in"))
+        row["neurons_out"] = _neuron_rate(row.get("price_out"))
+        out.append(row)
     return out
 
 
@@ -422,8 +511,9 @@ def _conf(ctx):
         "system_prompt": str(g("system_prompt") or DEFAULT_SYSTEM_PROMPT),
         # 勾选暴露给模型的 vfs 文档路径（文档管理页维护）。
         "doc_files": _norm_doc_files(raw.get("doc_files")),
-        "model_favorites": _norm_model_favorites(raw.get("model_favorites")),
         "custom_models": _norm_custom_models(raw.get("custom_models")),
+        "model_overrides": _norm_model_overrides(raw.get("model_overrides")),
+        "model_deleted": _norm_model_list(raw.get("model_deleted")),
         # 脚本落盘的 vfs 目录；非法值在 _script_dir 里回退默认
         "script_dir": _script_dir(ctx),
     }
@@ -445,6 +535,7 @@ def _public_config(ctx):
     return {
         "provider": _norm_provider(acc.get("provider") or raw.get("provider")),
         "providers": providersmod.all_providers(),
+        "models": _public_models(raw),
         "accounts": accounts,
         "active_account": (active or {}).get("id", ""),
         # 当前生效账户的字段（前端回显用，凭据仍脱敏）
@@ -459,8 +550,9 @@ def _public_config(ctx):
         "embed_docs": str(raw.get("embed_docs", DEFAULTS["embed_docs"])),
         "system_prompt": str(raw.get("system_prompt", DEFAULT_SYSTEM_PROMPT)),
         "doc_files": _norm_doc_files(raw.get("doc_files")),
-        "model_favorites": _norm_model_favorites(raw.get("model_favorites")),
         "custom_models": _norm_custom_models(raw.get("custom_models")),
+        "model_overrides": _norm_model_overrides(raw.get("model_overrides")),
+        "model_deleted": _norm_model_list(raw.get("model_deleted")),
         "script_dir": _script_dir(ctx),
         "has_api_key": bool(acc.get("api_key") or raw.get("api_key")),
     }
@@ -477,10 +569,12 @@ def _save_config(ctx, data):
             raw[k] = str(data[k])
     if data.get("system_prompt") is not None:
         raw["system_prompt"] = str(data["system_prompt"])
-    if data.get("model_favorites") is not None:
-        raw["model_favorites"] = _norm_model_favorites(data["model_favorites"])
     if data.get("custom_models") is not None:
         raw["custom_models"] = _norm_custom_models(data["custom_models"])
+    if data.get("model_overrides") is not None:
+        raw["model_overrides"] = _norm_model_overrides(data["model_overrides"])
+    if data.get("model_deleted") is not None:
+        raw["model_deleted"] = _norm_model_list(data["model_deleted"])
     if data.get("doc_files") is not None:
         raw["doc_files"] = _norm_doc_files(data["doc_files"])
     if data.get("script_dir") is not None:
@@ -1060,41 +1154,62 @@ def _run_agent(ctx, job, user_text, history):
 
 
 # ---------------------------------------------------------------- 模型库路由
-def models_action(ctx, action="", model="", add=None, label="", provider=""):
-    """模型卡片的添加 / 收藏 / 切换 / 协议激活，统一走一个入口。"""
+def models_action(ctx, action="", model="", label="", tags="",
+                  price_in=None, price_out=None, provider=""):
+    """模型列表的增 / 改 / 删 / 使用，统一走一个入口。"""
     raw = _load_raw(ctx)
-    favorites = _norm_model_favorites(raw.get("model_favorites"))
-    customs = _norm_custom_models(raw.get("custom_models"))
     act = str(action or "").strip().lower()
     mid = _norm_model_id(model)
+    customs = _norm_custom_models(raw.get("custom_models"))
+    overrides = _norm_model_overrides(raw.get("model_overrides"))
+    deleted = _norm_model_list(raw.get("model_deleted"))
 
-    if act == "active":
+    if act in ("add", "update"):
         if not mid:
             return {"ok": False, "error": "模型 ID 不合法"}
-        raw["model"] = mid
-    elif act == "favorite":
-        if not mid:
-            return {"ok": False, "error": "模型 ID 不合法"}
-        remove = str(add).lower() in ("0", "false", "no", "off")
-        if remove:
-            favorites = [x for x in favorites if x != mid]
-        elif mid not in favorites:
-            favorites.append(mid)
-        raw["model_favorites"] = favorites
-    elif act == "custom":
-        rows = _norm_custom_models([{
-            "id": mid, "label": label, "provider": provider,
-        }])
-        if not rows:
-            return {"ok": False, "error": "模型 ID 不合法"}
-        row = rows[0]
-        customs = [x for x in customs if x["id"] != row["id"]]
-        customs.append(row)
-        if row["id"] not in favorites:
-            favorites.append(row["id"])
+        existing = _public_models(raw)
+        if act == "add" and any(m["id"] == mid for m in existing):
+            return {"ok": False, "error": "这个模型已经在列表里"}
+        row = {
+            "id": mid,
+            "label": " ".join(str(label or mid).split())[:48],
+            "tags": _norm_tags(tags),
+            "price_in": _norm_price(price_in),
+            "price_out": _norm_price(price_out),
+            "provider": str(provider or "cloudflare").strip().lower(),
+        }
+        if row["provider"] not in ("cloudflare", "openai"):
+            row["provider"] = "cloudflare"
+        idx = next((i for i, x in enumerate(customs) if x["id"] == mid), -1)
+        if act == "add":
+            customs.append(row)
+            raw["model"] = mid
+        elif idx >= 0:
+            customs[idx] = row
+        else:
+            overrides[mid] = {k: row[k] for k in
+                              ("label", "tags", "price_in", "price_out")}
         raw["custom_models"] = customs
-        raw["model_favorites"] = favorites
-        raw["model"] = row["id"]
+        raw["model_overrides"] = overrides
+    elif act == "delete":
+        if not mid:
+            return {"ok": False, "error": "模型 ID 不合法"}
+        customs = [x for x in customs if x["id"] != mid]
+        overrides.pop(mid, None)
+        if mid not in deleted:
+            deleted.append(mid)
+        raw["custom_models"] = customs
+        raw["model_overrides"] = overrides
+        raw["model_deleted"] = deleted
+        if raw.get("model") == mid:
+            left = _public_models(raw)
+            raw["model"] = left[0]["id"] if left else ""
+    elif act == "active":
+        if not mid:
+            return {"ok": False, "error": "模型 ID 不合法"}
+        if not any(m["id"] == mid for m in _public_models(raw)):
+            return {"ok": False, "error": "列表里没有这个模型"}
+        raw["model"] = mid
     else:
         return {"ok": False, "error": "未知操作：" + act}
 
@@ -1394,9 +1509,10 @@ def setup(ctx):
     ctx.route.post("/run", run)
     ctx.route.get("/config", config_get)
     ctx.route.post("/config", config_set)
-    ctx.route.post("/models", lambda action="", model="", add=None,
-                   label="", provider="": models_action(
-                       ctx, action, model, add, label, provider))
+    ctx.route.post("/models", lambda action="", model="", label="",
+                   tags="", price_in=None, price_out=None, provider="":
+                   models_action(ctx, action, model, label, tags,
+                                 price_in, price_out, provider))
     ctx.route.get("/sessions", sessions_list)
     ctx.route.post("/sessions", session_new)
     ctx.route.get("/sessions/{id}", session_get)

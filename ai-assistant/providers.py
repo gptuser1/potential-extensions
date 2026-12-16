@@ -34,28 +34,23 @@ _REASONING_MODELS = ("glm-4.7-flash", "gemma-4")
 MODEL_META = {
     "@cf/google/gemma-4-26b-a4b-it": {
         "price_in": 0.100, "price_out": 0.300,
-        "neurons_in": 0.009091, "neurons_out": 0.027273,
         "tags": ["推理", "文本"],
     },
     "@cf/zai-org/glm-4.7-flash": {
         "price_in": 0.0605, "price_out": 0.400,
-        "neurons_in": 0.0055, "neurons_out": 0.036364,
         "tags": ["推理", "工具调用"],
     },
     "@cf/meta/llama-3.2-11b-vision-instruct": {
         "price_in": 0.0485, "price_out": 0.676,
-        "neurons_in": 0.004409, "neurons_out": 0.061455,
         "tags": ["视觉", "LoRA", "零数据保留", "需协议"],
     },
     "@cf/openai/gpt-oss-20b": {
         "price_in": 0.200, "price_out": 0.300,
-        "neurons_in": 0.018182, "neurons_out": 0.027273,
         "tags": ["工具调用", "推理", "零数据保留", "批处理"],
         "reasoning": "effort",
     },
     "@cf/ibm-granite/granite-4.0-h-micro": {
         "price_in": None, "price_out": None,
-        "neurons_in": None, "neurons_out": None,
         "tags": ["工具调用", "轻量"],
     },
 }
@@ -316,6 +311,11 @@ def all_providers():
         for m in getattr(p, "models", []):
             row = dict(m)
             row.update(MODEL_META.get(row.get("id"), {}))
+            # Workers AI 的 neuron 与价格是固定换算：1 USD = 11 neurons（按 /M token 口径），
+            # 所以 neurons/token = (USD/M) / 11。只存价格，避免两份数据不同步。
+            for key in ("in", "out"):
+                price = row.get("price_" + key)
+                row["neurons_" + key] = round(price / 11.0, 6) if price else None
             models.append(row)
         out.append({"key": p.key, "label": p.label, "models": models})
     return out

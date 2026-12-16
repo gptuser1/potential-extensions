@@ -76,6 +76,8 @@ DEFAULTS = {
     "embed_docs": "true",
     "system_prompt": DEFAULT_SYSTEM_PROMPT,  # 用户可整体编辑；默认只有输出契约
     "script_dir": DEFAULT_SCRIPT_DIR,
+    "model_favorites": [],   # 模型卡片里点「添加」后收藏的模型 id
+    "custom_models": [],     # 用户手添的模型 [{id,label,provider}]
 }
 
 # 历史窗口的轮数边界：太小会丢上下文，太大省不下 token
@@ -95,11 +97,18 @@ def _add_usage(job, u):
     if not u:
         return
     rounds = job.setdefault("usage_rounds", [])
-    rounds.append({k: int(u.get(k, 0)) for k in
-                   ("prompt_tokens", "completion_tokens", "total_tokens")})
-    acc = job.get("usage") or {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    rounds.append({
+        "prompt_tokens": int(u.get("prompt_tokens", 0)),
+        "completion_tokens": int(u.get("completion_tokens", 0)),
+        "total_tokens": int(u.get("total_tokens", 0)),
+        "neurons": round(float(u.get("neurons") or 0), 4),
+    })
+    acc = job.get("usage") or {"prompt_tokens": 0, "completion_tokens": 0,
+                               "total_tokens": 0, "neurons": 0.0}
     for k in ("prompt_tokens", "completion_tokens", "total_tokens"):
         acc[k] = int(acc.get(k, 0)) + int(u.get(k, 0))
+    acc["neurons"] = round(float(acc.get("neurons") or 0)
+                           + float(u.get("neurons") or 0), 4)
     job["usage"] = acc
 
 
@@ -263,6 +272,41 @@ def _norm_account(raw_acc):
     }
 
 
+def _norm_model_id(value):
+    """模型 id：允许 @ / . - _ 字母数字，限长，挡住空白与控制字符。"""
+    v = str(value or "").strip()
+    if not v or len(v) > 160 or any(ord(c) < 33 for c in v):
+        return ""
+    if any(c not in
+           "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@./-_" for c in v):
+        return ""
+    return v
+
+
+def _norm_model_favorites(value):
+    out = []
+    for item in (value if isinstance(value, list) else [])[:100]:
+        mid = _norm_model_id(item)
+        if mid and mid not in out:
+            out.append(mid)
+    return out
+
+
+def _norm_custom_models(value):
+    out = []
+    for item in (value if isinstance(value, list) else [])[:50]:
+        row = item if isinstance(item, dict) else {}
+        mid = _norm_model_id(row.get("id"))
+        if not mid:
+            continue
+        label = " ".join(str(row.get("label") or mid).split())[:48]
+        provider = str(row.get("provider") or "cloudflare").strip().lower()
+        if provider not in ("cloudflare", "openai"):
+            provider = "cloudflare"
+        out.append({"id": mid, "label": label, "provider": provider})
+    return out
+
+
 def _accounts_all(raw):
     """读账户列表 [{...}]，任何异常/坏数据都回空列表。"""
     accs = raw.get("accounts")
@@ -378,6 +422,8 @@ def _conf(ctx):
         "system_prompt": str(g("system_prompt") or DEFAULT_SYSTEM_PROMPT),
         # 勾选暴露给模型的 vfs 文档路径（文档管理页维护）。
         "doc_files": _norm_doc_files(raw.get("doc_files")),
+        "model_favorites": _norm_model_favorites(raw.get("model_favorites")),
+        "custom_models": _norm_custom_models(raw.get("custom_models")),
         # 脚本落盘的 vfs 目录；非法值在 _script_dir 里回退默认
         "script_dir": _script_dir(ctx),
     }
@@ -413,6 +459,8 @@ def _public_config(ctx):
         "embed_docs": str(raw.get("embed_docs", DEFAULTS["embed_docs"])),
         "system_prompt": str(raw.get("system_prompt", DEFAULT_SYSTEM_PROMPT)),
         "doc_files": _norm_doc_files(raw.get("doc_files")),
+        "model_favorites": _norm_model_favorites(raw.get("model_favorites")),
+        "custom_models": _norm_custom_models(raw.get("custom_models")),
         "script_dir": _script_dir(ctx),
         "has_api_key": bool(acc.get("api_key") or raw.get("api_key")),
     }
@@ -429,6 +477,10 @@ def _save_config(ctx, data):
             raw[k] = str(data[k])
     if data.get("system_prompt") is not None:
         raw["system_prompt"] = str(data["system_prompt"])
+    if data.get("model_favorites") is not None:
+        raw["model_favorites"] = _norm_model_favorites(data["model_favorites"])
+    if data.get("custom_models") is not None:
+        raw["custom_models"] = _norm_custom_models(data["custom_models"])
     if data.get("doc_files") is not None:
         raw["doc_files"] = _norm_doc_files(data["doc_files"])
     if data.get("script_dir") is not None:
@@ -892,7 +944,9 @@ def _run_agent(ctx, job, user_text, history):
             job.update(state="error", error="未配置 API Key，请到设置页填写")
             return
         provider = providersmod.get_provider(cfg["provider"])
-        embed = cfg["embed_docs"]
+        caps = providersmod.get_caps(cfg["model"])
+        # 不支持工具调用的模型强制内嵌文档：既不发 tools，也不会陷入工具循环。
+        embed = cfg["embed_docs"] or not caps.get("tools", True)
         messages = [{"role": "system", "content": _system_prompt(ctx, cfg)}]
         # 滑动窗口：只带最近 N 轮完整对话，更早的压成摘要（零 token 成本）。
         # 传进来的 history 已在上一轮存盘时经 _compact_history 瘦身，这里再按轮裁剪。
@@ -903,14 +957,14 @@ def _run_agent(ctx, job, user_text, history):
 
         # 最终响应强制结构化契约。内嵌模式没有工具，模型直接按 schema 出 JSON；
         # 工具模式下中间轮在调 tool 不产正文，只在收尾轮出 JSON，每轮带上无妨。
-        payload_extra = {
-            "response_format": {
+        payload_extra = {}
+        if caps.get("response_format", True):
+            payload_extra["response_format"] = {
                 "type": "json_schema",
                 "json_schema": {"name": "assistant_response",
                                 "strict": True,
                                 "schema": RESPONSE_SCHEMA},
             }
-        }
 
         for _turn in range(MAX_TURNS):
             # 请求体由 provider 构造：OpenAI 兼容带 model+enable_thinking，
@@ -1003,6 +1057,49 @@ def _run_agent(ctx, job, user_text, history):
     except Exception as e:
         _log(ctx, "agent error: %s" % e)
         job.update(state="error", error=str(e))
+
+
+# ---------------------------------------------------------------- 模型库路由
+def models_action(ctx, action="", model="", add=None, label="", provider=""):
+    """模型卡片的添加 / 收藏 / 切换 / 协议激活，统一走一个入口。"""
+    raw = _load_raw(ctx)
+    favorites = _norm_model_favorites(raw.get("model_favorites"))
+    customs = _norm_custom_models(raw.get("custom_models"))
+    act = str(action or "").strip().lower()
+    mid = _norm_model_id(model)
+
+    if act == "active":
+        if not mid:
+            return {"ok": False, "error": "模型 ID 不合法"}
+        raw["model"] = mid
+    elif act == "favorite":
+        if not mid:
+            return {"ok": False, "error": "模型 ID 不合法"}
+        remove = str(add).lower() in ("0", "false", "no", "off")
+        if remove:
+            favorites = [x for x in favorites if x != mid]
+        elif mid not in favorites:
+            favorites.append(mid)
+        raw["model_favorites"] = favorites
+    elif act == "custom":
+        rows = _norm_custom_models([{
+            "id": mid, "label": label, "provider": provider,
+        }])
+        if not rows:
+            return {"ok": False, "error": "模型 ID 不合法"}
+        row = rows[0]
+        customs = [x for x in customs if x["id"] != row["id"]]
+        customs.append(row)
+        if row["id"] not in favorites:
+            favorites.append(row["id"])
+        raw["custom_models"] = customs
+        raw["model_favorites"] = favorites
+        raw["model"] = row["id"]
+    else:
+        return {"ok": False, "error": "未知操作：" + act}
+
+    ctx.kv.set(CONFIG_KEY, raw)
+    return {"ok": True, **_public_config(ctx)}
 
 
 # ---------------------------------------------------------------- 路由
@@ -1297,6 +1394,9 @@ def setup(ctx):
     ctx.route.post("/run", run)
     ctx.route.get("/config", config_get)
     ctx.route.post("/config", config_set)
+    ctx.route.post("/models", lambda action="", model="", add=None,
+                   label="", provider="": models_action(
+                       ctx, action, model, add, label, provider))
     ctx.route.get("/sessions", sessions_list)
     ctx.route.post("/sessions", session_new)
     ctx.route.get("/sessions/{id}", session_get)

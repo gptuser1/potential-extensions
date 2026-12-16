@@ -29,6 +29,54 @@ CF_API_ROOT = "https://api.cloudflare.com/client/v4/accounts"
 # 只对这些模型注入思考开关；其余模型（如 granite）schema 无此字段，发了可能 400。
 _REASONING_MODELS = ("glm-4.7-flash", "gemma-4")
 
+# 模型元数据：价格与神经元费率来自 Cloudflare 定价页；tags 用于模型卡片展示。
+# 没有数据的模型留 None，前端显示「—」，不编造。
+MODEL_META = {
+    "@cf/google/gemma-4-26b-a4b-it": {
+        "price_in": 0.100, "price_out": 0.300,
+        "neurons_in": 0.009091, "neurons_out": 0.027273,
+        "tags": ["推理", "文本"],
+    },
+    "@cf/zai-org/glm-4.7-flash": {
+        "price_in": 0.0605, "price_out": 0.400,
+        "neurons_in": 0.0055, "neurons_out": 0.036364,
+        "tags": ["推理", "工具调用"],
+    },
+    "@cf/meta/llama-3.2-11b-vision-instruct": {
+        "price_in": 0.0485, "price_out": 0.676,
+        "neurons_in": 0.004409, "neurons_out": 0.061455,
+        "tags": ["视觉", "LoRA", "零数据保留", "需协议"],
+    },
+    "@cf/openai/gpt-oss-20b": {
+        "price_in": 0.200, "price_out": 0.300,
+        "neurons_in": 0.018182, "neurons_out": 0.027273,
+        "tags": ["工具调用", "推理", "零数据保留", "批处理"],
+        "reasoning": "effort",
+    },
+    "@cf/ibm-granite/granite-4.0-h-micro": {
+        "price_in": None, "price_out": None,
+        "neurons_in": None, "neurons_out": None,
+        "tags": ["工具调用", "轻量"],
+    },
+}
+
+# 调用能力门控：未列入的模型按“全支持”处理，保持旧行为。
+MODEL_CAPS = {
+    "@cf/meta/llama-3.2-11b-vision-instruct": {
+        "tools": False,          # 未验证工具调用；纯文本场景强制内嵌文档模式
+        "response_format": True,  # 已实测 json_schema 可用
+    },
+    "@cf/openai/gpt-oss-20b": {
+        "tools": True,            # 已实测标准 tool_calls 结构
+        "response_format": True,
+    },
+}
+
+
+def get_caps(model):
+    """取模型的调用能力；未登记的模型保持原有全开行为。"""
+    return MODEL_CAPS.get(str(model or ""), {"tools": True, "response_format": True})
+
 
 def decode_args(raw):
     """把 tool_calls.function.arguments 解成规范的「单层 JSON 字符串」。
@@ -64,7 +112,13 @@ def _norm_usage(u):
         return None
     if p == 0 and c == 0 and t == 0:
         return None
-    return {"prompt_tokens": p, "completion_tokens": c, "total_tokens": t}
+    out = {"prompt_tokens": p, "completion_tokens": c, "total_tokens": t}
+    # Workers AI 额外返回 neurons（神经元组消耗量）；OpenAI 兼容端点没有这字段。
+    try:
+        out["neurons"] = float(u.get("neurons") or 0)
+    except (TypeError, ValueError):
+        out["neurons"] = 0.0
+    return out
 
 
 class BaseProvider:
@@ -195,6 +249,8 @@ class CloudflareProvider(BaseProvider):
         {"id": "@cf/zai-org/glm-4.7-flash", "label": "GLM 4.7 Flash"},
         {"id": "@cf/ibm-granite/granite-4.0-h-micro", "label": "Granite 4.0 Micro"},
         {"id": "@cf/google/gemma-4-26b-a4b-it", "label": "Gemma 4 26B"},
+        {"id": "@cf/meta/llama-3.2-11b-vision-instruct", "label": "Llama 3.2 11B Vision"},
+        {"id": "@cf/openai/gpt-oss-20b", "label": "GPT-OSS 20B"},
     ]
 
     def build_body(self, cfg, messages, tools, payload_extra, stream):
@@ -210,6 +266,10 @@ class CloudflareProvider(BaseProvider):
                 "enable_thinking": bool(cfg.get("enable_thinking")),
                 "clear_thinking": False,  # 保留跨轮推理上下文，与文档默认一致
             }
+        # gpt-oss 的推理不能关闭，只能调档：关→low，开→high。
+        # 这个字段不在同步 schema 里，但实测 /ai/run 同步端点接受。
+        if "gpt-oss" in model:
+            body["reasoning"] = {"effort": "high" if cfg.get("enable_thinking") else "low"}
         return body
 
     def endpoint(self, cfg):
@@ -249,7 +309,13 @@ def get_provider(name):
 
 
 def all_providers():
-    """给设置面板回显用：[{key,label,models:[{id,label}]}, ...]。"""
-    return [{"key": p.key, "label": p.label,
-             "models": [dict(m) for m in getattr(p, "models", [])]}
-            for p in _PROVIDERS.values()]
+    """给模型卡片与设置面板回显：模型附带价格 / 神经元 / 能力标签。"""
+    out = []
+    for p in _PROVIDERS.values():
+        models = []
+        for m in getattr(p, "models", []):
+            row = dict(m)
+            row.update(MODEL_META.get(row.get("id"), {}))
+            models.append(row)
+        out.append({"key": p.key, "label": p.label, "models": models})
+    return out

@@ -20,7 +20,7 @@ import requests
 
 DEFAULT_REPO = "https://github.com/gptuser1/potential-extensions"
 DEFAULT_BRANCH = "main"
-DEFAULT_SOURCE = "auto"
+DEFAULT_SOURCE = "best"   # 默认走 gh-mirror-bench.mirror 服务选出的最优镜像，失败自动降级
 INDEX_NAME = "index.json"
 MAX_INDEX = 2 * 1024 * 1024
 MAX_FILE = 16 * 1024 * 1024
@@ -122,7 +122,9 @@ def _clean_source(value, fallback=DEFAULT_SOURCE):
     s = (value or "").strip()
     if not s:
         return fallback
-    if s not in ("auto", "direct", "jsdelivr", "mirror"):
+    if s == "auto":           # 旧配置的“自动”归一到“测速最优”，行为不变
+        return "best"
+    if s not in ("best", "direct", "jsdelivr", "mirror"):
         raise RepoError("更新线路不合法", 400)
     return s
 
@@ -167,7 +169,7 @@ def set_config(url=None, branch=None, mirror=None, source=None) -> dict:
         if mirror is not None:
             cfg["mirror"] = _clean_mirror(str(mirror))
             if source is None:
-                cfg["source"] = "mirror" if cfg["mirror"] else "auto"
+                cfg["source"] = "mirror" if cfg["mirror"] else DEFAULT_SOURCE
         if source is not None:
             value = str(source).strip()
             if value.startswith("https://"):
@@ -176,7 +178,7 @@ def set_config(url=None, branch=None, mirror=None, source=None) -> dict:
             else:
                 cfg["source"] = _clean_source(value)
         if cfg["source"] == "mirror" and not cfg["mirror"]:
-            cfg["source"] = "auto"
+            cfg["source"] = DEFAULT_SOURCE
         old = get_config()
         changed = old != cfg
         _ctx.kv.set("config", cfg)
@@ -231,16 +233,13 @@ def _log(level, msg):
 
 
 def _source_options() -> list:
-    out = [
-        {"value": "auto", "name": "自动（直连优先）"},
-        {"value": "direct", "name": "直连 GitHub"},
+    return [
+        {"value": "best", "name": "测速最优镜像（推荐）"},
         {"value": "jsdelivr", "name": "jsDelivr"},
+        {"value": "https://gh-proxy.com/", "name": "gh-proxy.com"},
+        {"value": "direct", "name": "直连 GitHub"},
+        {"value": "custom", "name": "自定义镜像"},
     ]
-    for m in MIRRORS:
-        host = urlparse(m).hostname or m
-        out.append({"value": m, "name": host})
-    out.append({"value": "custom", "name": "自定义镜像"})
-    return out
 
 
 def state() -> dict:
@@ -349,7 +348,7 @@ def _candidates(raw: str, use_active=True, cfg=None) -> list:
         out = js
     elif source == "mirror":
         out = custom or [raw]
-    else:
+    else:  # best：测速最优打头，后面跟完整降级链
         out = [raw] + js + gh
 
     seen = []
@@ -357,12 +356,15 @@ def _candidates(raw: str, use_active=True, cfg=None) -> list:
         if u not in seen:
             seen.append(u)
     if use_active:
-        best = _service_best_mirror()
-        if best:
-            hot = _apply_mirror(best, raw)
-            if hot in seen:
-                seen.remove(hot)
-            seen.insert(0, hot)
+        # 测速最优线路：把 gh-mirror-bench.mirror 选出的镜像顶到最前；
+        # 服务未装/未测速/过期时静默跳过，走后面的内置链。
+        if source == "best":
+            best = _service_best_mirror()
+            if best:
+                hot = _apply_mirror(best, raw)
+                if hot in seen:
+                    seen.remove(hot)
+                seen.insert(0, hot)
         if _active:
             kind, value = _active
             head = []

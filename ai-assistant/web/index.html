@@ -288,6 +288,9 @@
 <script>
 const log = document.getElementById('log');
 const inp = document.getElementById('in');
+// 模型卡片等动态 HTML 需要转义；此前页面里只用过行内 replace，没有统一助手。
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
+  ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]));
 
 function scrollBottom(){ log.scrollTop = log.scrollHeight; }
 

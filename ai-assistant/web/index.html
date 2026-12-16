@@ -166,6 +166,21 @@
   #save{background:var(--accent);border-color:transparent;color:#fff;font-weight:600}
   #cancel{background:var(--surface-2)}
   #tip{font-size:12.5px;color:var(--warn);margin-top:10px;display:none}
+  .mgen-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:14px}
+  .mgen-head label{margin:0}
+  .mgen-head button{font-size:11.5px;padding:5px 10px;min-height:32px;white-space:nowrap}
+  .mgen-row{display:grid;grid-template-columns:1fr 140px;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid var(--border)}
+  .mgen-row:last-child{border-bottom:0}
+  .mgen-row .k{font-size:12.5px;color:var(--mut);min-width:0;overflow:hidden;text-overflow:ellipsis}
+  .mgen-row .k b{display:block;color:var(--fg-2);font-weight:500;font:12px var(--mono)}
+  .mgen-row input,.mgen-row select{padding:7px 9px;font-size:12.5px;min-height:38px}
+  .mgen-row input[type=checkbox]{width:20px;height:20px;min-height:0;justify-self:end;padding:0;accent-color:var(--accent)}
+  .mgen-adv{margin-top:10px}
+  .mgen-adv summary{cursor:pointer;font-size:12px;color:var(--accent-2);padding:8px 0;list-style:none;user-select:none}
+  .mgen-adv summary::-webkit-details-marker{display:none}
+  .mgen-adv summary::before{content:'▸ ';display:inline-block}
+  .mgen-adv[open] summary::before{content:'▾ '}
+
   .model-current{background:var(--bg);border:1px solid var(--border);border-radius:var(--r-sm);
     padding:10px 12px;font:12px/1.5 var(--mono);color:var(--fg-2);overflow-wrap:anywhere}
 
@@ -316,25 +331,29 @@
         <label>当前模型（在模型库中切换）</label>
         <div class="model-current" id="cfgModelCurrent">—</div>
         <button type="button" id="cfgModelChange" class="acct-add" style="margin-top:8px">浏览模型库…</button>
-      </section>
-
-      <section class="set-panel" data-panel="gen">
-        <label>最大生成 Token</label>
-        <input id="cfg_max_tokens" placeholder="4096" inputmode="numeric" spellcheck="false">
+        <div class="mgen-head">
+          <label>模型级生成参数（仅对该模型生效）</label>
+          <button type="button" id="schemaRefresh">刷新 schema</button>
+        </div>
+        <div id="mgenStatus" class="hint" style="display:none;margin:6px 0"></div>
+        <div id="mgenFields"></div>
         <label>思考 / 推理强度</label>
         <select id="cfg_thinking_level">
           <option value="off">关闭</option><option value="default">默认</option>
           <option value="low">低</option><option value="medium">中</option><option value="high">高</option>
         </select>
-        <label>历史窗口轮数（更早的对话压成摘要，2~50）</label>
-        <input id="cfg_history_turns" type="number" min="2" max="50" placeholder="6" spellcheck="false">
+        <label>工具结构化输出</label>
+        <select id="cfg_strict_tools"><option value="true">开启</option><option value="false">关闭</option></select>
         <label>文档内嵌模式</label>
         <select id="cfg_embed_docs">
           <option value="true">开启（文档全文进提示词）</option>
           <option value="false">关闭（只给清单，按需读）</option>
         </select>
-        <label>工具结构化输出</label>
-        <select id="cfg_strict_tools"><option value="true">开启</option><option value="false">关闭</option></select>
+      </section>
+
+      <section class="set-panel" data-panel="gen">
+        <label>历史窗口轮数（更早的对话压成摘要，2~50）</label>
+        <input id="cfg_history_turns" type="number" min="2" max="50" placeholder="6" spellcheck="false">
         <label>流式输出</label>
         <select id="cfg_stream">
           <option value="true">开启（逐字显示思考与回复）</option>
@@ -826,6 +845,119 @@ function updateModelBtn(){
   const cur = document.getElementById('cfgModelCurrent');
   if (cur) cur.textContent = m ? (m.label + '  ·  ' + m.id) : (currentModelId || '—');
 }
+// ---- 模型级生成参数：字段清单由模型 schema 动态生成 ----
+let modelGenAll = {};     // 全模型级参数（来自 config.model_gen）
+let modelFields = [];     // 当前模型的字段清单
+
+function renderModelFieldRow(container, f, mg){
+  const row = document.createElement('div'); row.className = 'mgen-row';
+  const k = document.createElement('span'); k.className = 'k'; k.textContent = f.key;
+  if (f.desc) k.title = f.desc;
+  const has = Object.prototype.hasOwnProperty.call(mg, f.key);
+  const cur = has ? mg[f.key] : f.default;
+  let el;
+  if (f.type === 'boolean'){
+    el = document.createElement('input'); el.type = 'checkbox'; el.checked = !!cur;
+  } else if (f.type === 'enum'){
+    el = document.createElement('select');
+    (f.enum || []).forEach(function(opt){
+      const o = document.createElement('option');
+      o.value = String(opt); o.textContent = String(opt);
+      if (String(cur) === String(opt)) o.selected = true;
+      el.appendChild(o);
+    });
+  } else if (f.type === 'string_list'){
+    el = document.createElement('input'); el.type = 'text'; el.placeholder = '逗号分隔';
+    el.value = Array.isArray(cur) ? cur.join(', ') : (cur == null ? '' : String(cur));
+  } else if (f.type === 'number' || f.type === 'integer'){
+    el = document.createElement('input'); el.type = 'number';
+    el.step = f.type === 'integer' ? '1' : 'any';
+    if (f.min != null) el.min = f.min;
+    if (f.max != null) el.max = f.max;
+    el.value = cur == null ? '' : cur;
+  } else {
+    el = document.createElement('input'); el.type = 'text';
+    el.value = cur == null ? '' : cur;
+  }
+  el.dataset.mkey = f.key; el.dataset.mtype = f.type;
+  row.appendChild(k); row.appendChild(el);
+  container.appendChild(row);
+}
+
+async function loadModelFields(model){
+  const box = document.getElementById('mgenFields');
+  const st = document.getElementById('mgenStatus');
+  if (!box) return;
+  box.textContent = ''; st.style.display = 'none';
+  if (!model){ st.textContent = '未选择模型'; st.style.display = 'block'; return; }
+  let d;
+  try { d = await api('model_schema?model=' + encodeURIComponent(model)); }
+  catch(e){ st.textContent = '读取 schema 失败：' + e.message; st.style.display = 'block'; return; }
+  modelFields = d.fields || [];
+  const mg = modelGenAll[model] || {};
+  if (d.special){
+    setVal('cfg_thinking_level', d.special.thinking_level || 'off');
+    setVal('cfg_strict_tools', String(!!d.special.strict_tools));
+    setVal('cfg_embed_docs', String(!!d.special.embed_docs));
+  }
+  if (d.error && !d.has_schema){
+    st.textContent = 'schema 下载失败（' + d.error + '），使用默认字段';
+    st.style.display = 'block';
+  }
+  const common = modelFields.filter(f => f.common);
+  const adv = modelFields.filter(f => !f.common);
+  const cbox = document.createElement('div');
+  common.forEach(f => renderModelFieldRow(cbox, f, mg));
+  box.appendChild(cbox);
+  if (adv.length){
+    const det = document.createElement('details'); det.className = 'mgen-adv';
+    const sum = document.createElement('summary'); sum.textContent = '高级字段';
+    det.appendChild(sum);
+    const abox = document.createElement('div');
+    adv.forEach(f => renderModelFieldRow(abox, f, mg));
+    det.appendChild(abox);
+    box.appendChild(det);
+  }
+}
+
+function collectModelFields(){
+  const mid = currentModelId || '';
+  const entry = Object.assign({}, modelGenAll[mid] || {});
+  const fieldMap = {};
+  (modelFields || []).forEach(f => { fieldMap[f.key] = f; });
+  document.querySelectorAll('#mgenFields [data-mkey]').forEach(el => {
+    const key = el.dataset.mkey, type = el.dataset.mtype;
+    let v;
+    if (type === 'boolean') v = !!el.checked;
+    else if (type === 'number' || type === 'integer'){
+      const s = String(el.value || '').trim();
+      if (s === ''){ delete entry[key]; return; }
+      v = Number(s); if (!isFinite(v)) return;
+    } else if (type === 'string_list'){
+      const arr = String(el.value || '').split(',').map(x => x.trim()).filter(Boolean);
+      if (!arr.length){ delete entry[key]; return; }
+      v = arr;
+    } else {
+      v = String(el.value || '').trim();
+      if (v === ''){ delete entry[key]; return; }
+    }
+    const def = (fieldMap[key] || {}).default;
+    if (def !== undefined && def !== null){
+      if (type === 'boolean' && v === !!def){ delete entry[key]; return; }
+      if ((type === 'number' || type === 'integer') && Number(v) === Number(def)){ delete entry[key]; return; }
+      if ((type === 'string' || type === 'enum' || type === 'string_list')
+          && JSON.stringify(v) === JSON.stringify(def)){ delete entry[key]; return; }
+    }
+    entry[key] = v;
+  });
+  entry.thinking_level = document.getElementById('cfg_thinking_level').value;
+  entry.strict_tools = document.getElementById('cfg_strict_tools').value === 'true';
+  entry.embed_docs = document.getElementById('cfg_embed_docs').value === 'true';
+  if (Object.keys(entry).length) modelGenAll[mid] = entry;
+  else delete modelGenAll[mid];
+  return modelGenAll;
+}
+
 function showModelTip(msg){
   const el = document.getElementById('tipModel');
   el.textContent = msg || '';
@@ -854,6 +986,7 @@ async function modelAction(action, model, extra){
   currentModelId = d.model || currentModelId;
   renderModels();
   updateModelBtn();
+  if (mask.classList.contains('show')) loadModelFields(currentModelId);
   return d;
 }
 async function openModels(){
@@ -1042,12 +1175,12 @@ async function openSettings(){
   const cfg = c.config || {};
   modelList = cfg.models || [];
   currentModelId = cfg.model || '';
+  modelGenAll = cfg.model_gen || {};
   updateModelBtn();
   accounts = (cfg.accounts || []).map(a => Object.assign({}, a));  // 本地副本，编辑不影响回显源
   activeAccount = cfg.active_account || (accounts[0] ? accounts[0].id : '');
   renderAccounts();
   document.getElementById('acctForm').style.display = 'none';
-  setVal('cfg_max_tokens', cfg.max_tokens || '4096');
   setVal('cfg_history_turns', cfg.history_turns || '6');
   setVal('cfg_embed_docs', String(cfg.embed_docs === undefined ? 'true' : cfg.embed_docs));
   setVal('cfg_system_prompt', cfg.system_prompt || DEFAULT_SYSTEM_PROMPT);
@@ -1062,10 +1195,25 @@ async function openSettings(){
   mask.classList.add('show');
   syncViewport();
   loadDocs();  // 异步刷新文档列表
+  loadModelFields(currentModelId);  // 异步按模型 schema 渲染字段
 }
 function closeSettings(){ mask.classList.remove('show'); resetViewport(); }
 
 document.getElementById('gear').onclick = openSettings;
+document.getElementById('schemaRefresh').onclick = async ()=>{
+  const btn = document.getElementById('schemaRefresh');
+  const st = document.getElementById('mgenStatus');
+  btn.disabled = true;
+  try {
+    await api('model_schema/refresh', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({model: currentModelId})
+    });
+    await loadModelFields(currentModelId);
+  } catch(e){
+    st.textContent = '刷新 schema 失败：' + e.message; st.style.display = 'block';
+  } finally { btn.disabled = false; }
+};
 document.getElementById('xclose').onclick = closeSettings;
 document.getElementById('cancel').onclick = closeSettings;
 mask.addEventListener('click', e=>{ if (e.target === mask) closeSettings(); });
@@ -1081,17 +1229,15 @@ document.getElementById('save').onclick = async ()=>{
     account_id: a.account_id, base_url: a.base_url,
     api_key: a.api_key || '',
   }));
+  collectModelFields();
   const body = {
     accounts: accBody,
     active_account: activeAccount,
-    max_tokens: document.getElementById('cfg_max_tokens').value.trim(),
     history_turns: document.getElementById('cfg_history_turns').value.trim(),
-    embed_docs: document.getElementById('cfg_embed_docs').value,
     system_prompt: document.getElementById('cfg_system_prompt').value,
-    thinking_level: document.getElementById('cfg_thinking_level').value,
-    strict_tools: document.getElementById('cfg_strict_tools').value,
     stream: document.getElementById('cfg_stream').value,
     script_dir: document.getElementById('cfg_script_dir').value.trim(),
+    model_gen: modelGenAll,
   };
   let r;
   try { r = await api('config', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)}); }

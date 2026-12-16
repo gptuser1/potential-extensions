@@ -49,6 +49,9 @@ DEFAULT_SCRIPT_DIR = "/home/scripts"   # 默认脚本目录；用户可在设置
 MAX_TURNS = 6                          # agent loop 最大轮数，防 read_doc 死循环
 CONFIG_KEY = "config"                  # ctx.kv 里存配置的键
 SESSIONS_KEY = "sessions"              # ctx.kv 里存多会话的键：{sid: session}
+SCHEMAS_KEY = "model_schemas"          # ctx.kv 里存各模型 schema 的键：{mid: {input, fetched_at,...}}
+SCHEMA_TTL = 30 * 24 * 3600            # schema 缓存有效期（秒），过期后启动补拉
+SCHEMA_URL = "https://developers.cloudflare.com/workers-ai/models/%s/sync-input.json"
 LLM_CONNECT_TIMEOUT = 10               # 连接超时（秒）
 LLM_READ_TIMEOUT = 120                 # 读取超时（秒）；Qwen3 带 tools+schema 常超 30s
 LLM_MAX_RETRIES = 1                    # 仅对读超时重试（网络抖动），其他错误不重试
@@ -80,6 +83,7 @@ DEFAULTS = {
     "custom_models": [],     # 用户新增的模型 [{id,label,provider,tags,price_in,price_out}]
     "model_overrides": {},   # 内置模型被编辑后的覆盖值，按 id 存
     "model_deleted": [],     # 用户从列表里删掉的内置模型 id
+    "model_gen": {},         # 模型级生成参数：{模型id: {字段: 值}}（schema 字段 + 特殊项）
 }
 
 # 历史窗口的轮数边界：太小会丢上下文，太大省不下 token
@@ -487,6 +491,104 @@ def _norm_model_overrides(value):
     return out
 
 
+def _norm_model_gen(value):
+    """模型级生成参数：{模型id: {字段: 标量/字符串数组}}；非法项直接丢弃。"""
+    out = {}
+    raw = value if isinstance(value, dict) else {}
+    for key, item in list(raw.items())[:200]:
+        mid = _norm_model_id(key)
+        if not mid or not isinstance(item, dict):
+            continue
+        row = {}
+        for k, v in list(item.items())[:100]:
+            fk = str(k or "").strip()[:100]
+            if not fk or any(ord(c) < 32 for c in fk):
+                continue
+            if isinstance(v, bool):
+                row[fk] = v
+            elif isinstance(v, (int, float)):
+                row[fk] = v
+            elif isinstance(v, str):
+                row[fk] = v[:2000]
+            elif isinstance(v, list):
+                arr = [str(x)[:120] for x in v[:8] if str(x) != ""]
+                if arr:
+                    row[fk] = arr
+        if row:
+            out[mid] = row
+    return out
+
+
+def _schema_slug(model_id):
+    """Cloudflare 模型 id → 文档路径 slug（id 最后一段）；非 @cf 模型返回空。"""
+    mid = str(model_id or "").strip()
+    if not mid.startswith("@cf/"):
+        return ""
+    return mid.rsplit("/", 1)[-1]
+
+
+def _schema_cache(ctx):
+    try:
+        d = ctx.kv.get(SCHEMAS_KEY, {}) or {}
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _schema_cache_set(ctx, cache):
+    try:
+        ctx.kv.set(SCHEMAS_KEY, cache)
+        return True
+    except Exception as e:
+        _log(ctx, "保存模型 schema 失败：%s" % e)
+        return False
+
+
+def _fetch_model_schema(model_id, timeout=20):
+    """下载一个模型的 sync-input schema（静态文档，不消耗推理额度）。"""
+    slug = _schema_slug(model_id)
+    if not slug:
+        return {"error": "仅 Cloudflare 模型支持 schema"}
+    try:
+        r = requests.get(SCHEMA_URL % slug, timeout=timeout)
+        if r.status_code != 200:
+            return {"error": "HTTP %d" % r.status_code}
+        data = r.json()
+        if not isinstance(data, dict):
+            return {"error": "schema 格式异常"}
+        return {"input": data, "error": None}
+    except Exception as e:
+        return {"error": "%s: %s" % (type(e).__name__, str(e)[:120])}
+
+
+def _ensure_model_schema(ctx, model_id, force=False):
+    """确保某个模型的 schema 已缓存且未过期；按需下载。"""
+    mid = _norm_model_id(model_id)
+    if not mid:
+        return {}
+    cache = _schema_cache(ctx)
+    rec = cache.get(mid) if isinstance(cache.get(mid), dict) else {}
+    now = time.time()
+    fresh = bool(rec.get("input")
+                 and (now - float(rec.get("fetched_at") or 0)) < SCHEMA_TTL)
+    if fresh and not force:
+        return rec
+    slug = _schema_slug(mid)
+    if not slug:
+        return rec
+    fetched = _fetch_model_schema(mid)
+    old_input = rec.get("input")
+    merged = {
+        "slug": slug,
+        "fetched_at": now,
+        "input": fetched.get("input") or old_input,
+        "error": fetched.get("error"),
+    }
+    cache[mid] = merged
+    _schema_cache_set(ctx, cache)
+    return merged
+
+
 def _neuron_rate(price):
     """Workers AI 换算：USD/M ÷ 11 = neurons/token。"""
     return round(price / 11.0, 6) if price else None
@@ -608,6 +710,39 @@ def _parent_path(path):
     return parent
 
 
+def _model_special(raw, model_id):
+    """某模型生效的特殊开关：模型级 model_gen 优先，回退全局配置。"""
+    mg = _norm_model_gen(raw.get("model_gen")).get(str(model_id or ""), {})
+
+    def _flag(key, default_val):
+        if isinstance(mg.get(key), bool):
+            return mg[key]
+        if mg.get(key) is not None:
+            return str(mg[key]).lower() not in ("0", "false", "no", "off")
+        return str(raw.get(key, default_val)).lower() not in ("0", "false", "no", "off")
+
+    th = str(mg.get("thinking_level",
+                   raw.get("thinking_level", DEFAULTS["thinking_level"])) or "off").strip().lower()
+    if th not in ("off", "default", "low", "medium", "high"):
+        th = "off"
+    return {
+        "thinking_level": th,
+        "strict_tools": _flag("strict_tools", DEFAULTS["strict_tools"]),
+        "embed_docs": _flag("embed_docs", DEFAULTS["embed_docs"]),
+    }
+
+
+def _model_caps(ctx, model):
+    """模型能力：schema 探测为底，硬编码 MODEL_CAPS 作为实测覆盖。"""
+    caps = {"tools": True, "response_format": True}
+    schema = (_schema_cache(ctx).get(str(model or "")) or {}).get("input")
+    derived = providersmod.caps_from_schema(schema)
+    if derived:
+        caps.update(derived)
+    caps.update(providersmod.MODEL_CAPS.get(str(model or ""), {}))
+    return caps
+
+
 def _conf(ctx):
     raw = _load_raw(ctx)
     def g(k):
@@ -618,33 +753,29 @@ def _conf(ctx):
     base_url = (acc.get("base_url") or g("base_url") or DEFAULTS["base_url"]).rstrip("/")
     account_id = acc.get("account_id") or str(g("cf_account_id") or "").strip()
     api_key = acc.get("api_key") or g("api_key") or ""
+    model = g("model") or DEFAULTS["model"]
+    model_gen = _norm_model_gen(raw.get("model_gen"))
+    mg = model_gen.get(model, {})
+    special = _model_special(raw, model)
     return {
         "provider": provider,
         "base_url": base_url,
         "cf_account_id": account_id,
         "api_key": api_key,
-        "model": g("model") or DEFAULTS["model"],
+        "model": model,
         "max_tokens": _norm_pos_int(g("max_tokens"), 4096),
-        # 思考开关：硅基流动对 Qwen3 等混合推理模型用 enable_thinking 控制。
-        # 默认关，要开需显式传 true；无论开关都带上该字段（Qwen3 默认开思考，不传 false 关不掉）。
-        "thinking_level": (
-            str(g("thinking_level") or "off").strip().lower()
-            if str(g("thinking_level") or "off").strip().lower()
-            in ("off", "default", "low", "medium", "high")
-            else "off"
-        ),
+        # 思考开关：模型级 thinking_level 优先，回退全局。
+        "thinking_level": special["thinking_level"],
         # 工具结构化输出：strict=true 时服务端按 schema 强约束 tool 参数。
-        # 个别模型/网关不支持 strict 会返回 400，此时关掉即走宽松模式。
-        "strict_tools": str(g("strict_tools") or "true").lower()
-                        not in ("0", "false", "no", "off"),
+        "strict_tools": special["strict_tools"],
         # 流式输出：开=逐 chunk 渲染思考/正文；关=等非流式完整响应。
         "stream": str(g("stream") or "true").lower() not in ("0", "false", "no", "off"),
         # 历史窗口轮数：旧轮按 N 轮成块折叠摘要，块内新轮追加在尾部以保持前缀稳定。
         # clamp 到 2~50，防止填 0/负数把上下文清空或填超大省不下 token。
         "history_turns": min(HISTORY_TURNS_MAX, max(
             HISTORY_TURNS_MIN, _norm_pos_int(g("history_turns"), int(DEFAULTS["history_turns"])))),
-        # 文档内嵌模式：开=勾选文档全文拼进 system；关=只给清单，read_doc 按需读。
-        "embed_docs": str(g("embed_docs") or "true").lower() not in ("0", "false", "no", "off"),
+        # 文档内嵌模式：模型级优先，回退全局。
+        "embed_docs": special["embed_docs"],
         # 系统提示词：用户整体可编辑，默认只有输出契约。
         "system_prompt": str(g("system_prompt") or DEFAULT_SYSTEM_PROMPT),
         # 勾选暴露给模型的 vfs 文档路径（文档管理页维护）。
@@ -652,6 +783,7 @@ def _conf(ctx):
         "custom_models": _norm_custom_models(raw.get("custom_models")),
         "model_overrides": _norm_model_overrides(raw.get("model_overrides")),
         "model_deleted": _norm_model_list(raw.get("model_deleted")),
+        "model_gen_current": mg,
         # 脚本落盘的 vfs 目录；非法值在 _script_dir 里回退默认
         "script_dir": _script_dir(ctx),
     }
@@ -691,6 +823,7 @@ def _public_config(ctx):
         "custom_models": _norm_custom_models(raw.get("custom_models")),
         "model_overrides": _norm_model_overrides(raw.get("model_overrides")),
         "model_deleted": _norm_model_list(raw.get("model_deleted")),
+        "model_gen": _norm_model_gen(raw.get("model_gen")),
         "script_dir": _script_dir(ctx),
         "has_api_key": bool(acc.get("api_key") or raw.get("api_key")),
     }
@@ -714,6 +847,8 @@ def _save_config(ctx, data):
         raw["model_overrides"] = _norm_model_overrides(data["model_overrides"])
     if data.get("model_deleted") is not None:
         raw["model_deleted"] = _norm_model_list(data["model_deleted"])
+    if data.get("model_gen") is not None:
+        raw["model_gen"] = _norm_model_gen(data["model_gen"])
     if data.get("doc_files") is not None:
         raw["doc_files"] = _norm_doc_files(data["doc_files"])
     if data.get("script_dir") is not None:
@@ -1178,7 +1313,9 @@ def _run_agent(ctx, job, user_text, history):
             job.update(state="error", error="未配置 API Key，请到设置页填写")
             return
         provider = providersmod.get_provider(cfg["provider"])
-        caps = providersmod.get_caps(cfg["model"])
+        caps = _model_caps(ctx, cfg["model"])
+        # 模型 schema（若有）用于校验/覆盖模型级字段
+        schema_input = (_schema_cache(ctx).get(cfg["model"]) or {}).get("input")
         # 不支持工具调用的模型强制内嵌文档：既不发 tools，也不会陷入工具循环。
         embed = cfg["embed_docs"] or not caps.get("tools", True)
         messages = [{"role": "system", "content": _system_prompt(ctx, cfg)}]
@@ -1207,6 +1344,9 @@ def _run_agent(ctx, job, user_text, history):
             # 模型无法陷入工具循环，只能直接产出结构化 JSON。
             tools = [] if embed else _build_tools(cfg["strict_tools"], cfg["script_dir"])
             body = provider.build_body(cfg, messages, tools, payload_extra, cfg["stream"])
+            # 模型级字段覆盖：只覆盖该模型 schema 支持的字段（不支持的不发）。
+            body = providersmod.apply_model_fields(
+                body, cfg.get("model_gen_current") or {}, schema_input)
             # 每轮正文单独成段：流式时清空本轮 content 缓冲，思考 reasoning 跨轮累积不清。
             job["content"] = ""
             thought_before = job.get("reasoning", "")   # 本轮新增思考增量
@@ -1354,6 +1494,12 @@ def models_action(ctx, action="", model="", label="", tags="",
         return {"ok": False, "error": "未知操作：" + act}
 
     ctx.kv.set(CONFIG_KEY, raw)
+    # 添加/更新模型时下载该模型的 schema（仅 Cloudflare 模型）；失败不阻塞模型操作。
+    if act in ("add", "update") and _schema_slug(mid):
+        try:
+            _ensure_model_schema(ctx, mid)
+        except Exception as e:
+            _log(ctx, "拉取模型 schema 失败：%s" % e)
     return {"ok": True, **_public_config(ctx)}
 
 
@@ -1591,6 +1737,42 @@ def setup(ctx):
         cfg = _save_config(ctx, data)
         return {"ok": True, "config": cfg}
 
+    # ---- 模型 schema：动态下载 + 字段清单 ----
+    def model_schema(model=""):
+        raw = _load_raw(ctx)
+        mid = _norm_model_id(model) or str(raw.get("model") or DEFAULTS["model"])
+        cache = _schema_cache(ctx)
+        rec = cache.get(mid) if isinstance(cache.get(mid), dict) else {}
+        if not rec.get("input") and _schema_slug(mid):
+            rec = _ensure_model_schema(ctx, mid) or rec
+        schema_input = rec.get("input")
+        fields = providersmod.configurable_fields(schema_input)
+        mg = _norm_model_gen(raw.get("model_gen")).get(mid, {})
+        for f in fields:
+            if f["key"] in mg:
+                f["value"] = mg[f["key"]]
+        special = _model_special(raw, mid)
+        return {
+            "ok": True,
+            "model": mid,
+            "slug": rec.get("slug") or _schema_slug(mid),
+            "has_schema": bool(schema_input),
+            "fetched_at": rec.get("fetched_at"),
+            "error": rec.get("error"),
+            "fields": fields,
+            "special": {
+                "thinking_level": special["thinking_level"],
+                "strict_tools": special["strict_tools"],
+                "embed_docs": special["embed_docs"],
+            },
+        }
+
+    def model_schema_refresh(req):
+        data = req.body if isinstance(req.body, dict) else {}
+        mid = _norm_model_id(data.get("model")) or str(_load_raw(ctx).get("model") or "")
+        _ensure_model_schema(ctx, mid, force=True)
+        return model_schema(mid)
+
     # ---- 会话管理 ----
     def sessions_list():
         all_sessions = _sessions_all(ctx)
@@ -1636,6 +1818,29 @@ def setup(ctx):
         ok = _sessions_save(ctx, all_sessions)
         return {"ok": ok, "title": title}
 
+    # 启动补全：已有模型缺 schema 或已过期时，后台逐个下载（不阻塞启动、不轮询）。
+    def _backfill_schemas():
+        try:
+            raw = _load_raw(ctx)
+            now = time.time()
+            seen = set()
+            for m in _public_models(raw):
+                mid = m.get("id")
+                if not mid or mid in seen or m.get("provider") != "cloudflare":
+                    continue
+                seen.add(mid)
+                rec = _schema_cache(ctx).get(mid)
+                rec = rec if isinstance(rec, dict) else {}
+                fresh = bool(rec.get("input")
+                             and (now - float(rec.get("fetched_at") or 0)) < SCHEMA_TTL)
+                if fresh:
+                    continue
+                _ensure_model_schema(ctx, mid)
+        except Exception as e:
+            _log(ctx, "启动补全模型 schema 失败：%s" % e)
+
+    threading.Thread(target=_backfill_schemas, daemon=True).start()
+
     # 路由不带 /api 前缀：内核分发 /ext/<id>/api/xxx 时已剥掉 api，
     # 拿 /xxx 来匹配。写成 /api/xxx 会永远匹配不上（404 没有注册）。
     ctx.route.post("/chat", chat)
@@ -1650,6 +1855,8 @@ def setup(ctx):
     ctx.route.post("/run", run)
     ctx.route.get("/config", config_get)
     ctx.route.post("/config", config_set)
+    ctx.route.get("/model_schema", model_schema)
+    ctx.route.post("/model_schema/refresh", model_schema_refresh)
     ctx.route.get("/usage", lambda: _usage_stats(ctx))
     ctx.route.post("/models", lambda action="", model="", label="",
                    tags="", price_in=None, price_out=None, provider="":

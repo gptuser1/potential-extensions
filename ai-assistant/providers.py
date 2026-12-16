@@ -73,6 +73,149 @@ def get_caps(model):
     return MODEL_CAPS.get(str(model or ""), {"tools": True, "response_format": True})
 
 
+# ---------------------------------------------------------------- 模型 schema → 可配置字段
+# schema 里的结构字段由扩展自己管（messages/tools/stream…），不暴露给用户当参数。
+_SCHEMA_SKIP = {
+    "messages", "prompt", "model", "stream", "stream_options",
+    "tools", "tool_choice", "parallel_tool_calls", "response_format",
+    "functions", "function_call", "raw", "lora", "audio", "modalities",
+    "prediction", "store", "metadata", "user", "n", "logprobs", "top_logprobs",
+    "web_search_options", "logit_bias", "max_completion_tokens",
+    "chat_template_kwargs",   # 思考开关由模型的 thinking_level 统一管理
+    "image",                  # 视觉输入二进制，不作为文本参数暴露
+}
+# 常用字段排前面；其余收进“高级字段”
+_SCHEMA_COMMON = {
+    "temperature", "top_p", "max_tokens", "presence_penalty",
+    "frequency_penalty", "seed", "stop", "top_k", "repetition_penalty",
+}
+# 没有 schema 时的兜底字段（OpenAI 兼容等）
+_FALLBACK_FIELDS = [
+    {"key": "temperature", "type": "number", "default": 1, "min": 0, "max": 2, "common": True},
+    {"key": "top_p", "type": "number", "default": 1, "min": 0, "max": 1, "common": True},
+    {"key": "max_tokens", "type": "integer", "default": None, "min": None, "max": None, "common": True},
+]
+
+
+def _collect_props(node, out):
+    """递归展开 oneOf/anyOf/allOf，汇总 schema 顶层 properties。"""
+    if not isinstance(node, dict):
+        return
+    props = node.get("properties")
+    if isinstance(props, dict):
+        for k, v in props.items():
+            out.setdefault(k, v)
+    for key in ("oneOf", "anyOf", "allOf"):
+        for sub in (node.get(key) or []):
+            _collect_props(sub, out)
+
+
+def _scalar_type(prop):
+    """从可能带 anyOf/oneOf 的 schema 节点推断控件类型，返回 (type, meta)。"""
+    cand = prop
+    variants = None
+    for key in ("anyOf", "oneOf"):
+        v = prop.get(key)
+        if isinstance(v, list):
+            variants = v
+            break
+    if variants:
+        nonnull = [x for x in variants if isinstance(x, dict) and x.get("type") != "null"]
+        if nonnull:
+            types = [x.get("type") for x in nonnull]
+            if "string" in types and "array" in types:
+                return "string_list", prop
+            cand = dict(prop)
+            cand.update(nonnull[0])
+    if isinstance(cand.get("enum"), list) and cand["enum"]:
+        return "enum", cand
+    t = cand.get("type")
+    if t in ("number", "integer", "boolean", "string"):
+        return t, cand
+    if t == "array":
+        items = cand.get("items") or {}
+        if isinstance(items, dict) and items.get("type") == "string":
+            return "string_list", cand
+    return None, cand
+
+
+def _field_from_prop(key, prop):
+    ftype, meta = _scalar_type(prop)
+    if not ftype:
+        return None
+    default = prop.get("default", meta.get("default"))
+    return {
+        "key": key,
+        "type": ftype,
+        "default": default,
+        "min": meta.get("minimum"),
+        "max": meta.get("maximum"),
+        "enum": meta.get("enum") or prop.get("enum"),
+        "common": key.split(".")[0] in _SCHEMA_COMMON,
+    }
+
+
+def configurable_fields(schema):
+    """把模型 input schema 解析成 UI 可动态渲染的字段清单。"""
+    if not isinstance(schema, dict):
+        return [dict(f) for f in _FALLBACK_FIELDS]
+    top = {}
+    _collect_props(schema, top)
+    fields = []
+
+    def walk(prefix, props):
+        for k, v in props.items():
+            if not isinstance(v, dict) or k in _SCHEMA_SKIP:
+                continue
+            key = prefix + k
+            if isinstance(v.get("properties"), dict) and not v.get("enum"):
+                walk(key + ".", v["properties"])
+                continue
+            f = _field_from_prop(key, v)
+            if f:
+                fields.append(f)
+
+    walk("", top)
+    fields.sort(key=lambda x: (0 if x.get("common") else 1, x.get("key")))
+    return fields or [dict(f) for f in _FALLBACK_FIELDS]
+
+
+def apply_model_fields(body, values, schema):
+    """把用户为该模型设置的字段值覆盖进请求体；只覆盖该模型 schema 支持的字段。"""
+    if not isinstance(body, dict) or not isinstance(values, dict) or not values:
+        return body
+    allowed = {f["key"] for f in configurable_fields(schema)}
+    for key, val in values.items():
+        if str(key) not in allowed:
+            continue
+        parts = str(key).split(".")
+        cur = body
+        for part in parts[:-1]:
+            nxt = cur.get(part)
+            if not isinstance(nxt, dict):
+                nxt = {}
+                cur[part] = nxt
+            cur = nxt
+        cur[parts[-1]] = val
+    return body
+
+
+def caps_from_schema(schema):
+    """从模型 input schema 探出能力（tools/response_format/并行/思考字段）；无 schema 返回 None。"""
+    if not isinstance(schema, dict):
+        return None
+    top = {}
+    _collect_props(schema, top)
+    if not top:
+        return None
+    return {
+        "tools": "tools" in top,
+        "response_format": "response_format" in top,
+        "parallel_tools": "parallel_tool_calls" in top,
+        "thinking": "chat_template_kwargs" in top,
+    }
+
+
 def decode_args(raw):
     """把 tool_calls.function.arguments 解成规范的「单层 JSON 字符串」。
 

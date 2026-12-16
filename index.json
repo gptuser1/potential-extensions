@@ -428,7 +428,7 @@
     {
       "id": "core-repo",
       "name": "扩展仓库",
-      "version": "0.1.4",
+      "version": "0.1.5",
       "description": "内核级扩展：远端仓库配置、清单浏览与扩展安装",
       "color": "#4C8DFF",
       "permissions": [

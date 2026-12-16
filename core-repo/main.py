@@ -355,16 +355,17 @@ def _candidates(raw: str, use_active=True, cfg=None) -> list:
     for u in out:
         if u not in seen:
             seen.append(u)
+    # 测速最优线路：把 gh-mirror-bench.mirror 选出的镜像顶到最前。
+    # 独立于 use_active——拉 manifest 时 use_active=False，但最优镜像仍应生效。
+    # 服务未装/未测速/过期时静默跳过，走后面的内置链。
+    if source == "best":
+        best = _service_best_mirror()
+        if best:
+            hot = _apply_mirror(best, raw)
+            if hot in seen:
+                seen.remove(hot)
+            seen.insert(0, hot)
     if use_active:
-        # 测速最优线路：把 gh-mirror-bench.mirror 选出的镜像顶到最前；
-        # 服务未装/未测速/过期时静默跳过，走后面的内置链。
-        if source == "best":
-            best = _service_best_mirror()
-            if best:
-                hot = _apply_mirror(best, raw)
-                if hot in seen:
-                    seen.remove(hot)
-                seen.insert(0, hot)
         if _active:
             kind, value = _active
             head = []

@@ -391,23 +391,19 @@ function assistantBubble(){
 // 把逐轮过程轨迹渲染成可读的步骤列表；无数据则不显示。
 // 每轮：模型正文/思考摘要 + 工具调用(name/args/result) + 终止说明。
 function showSteps(ui, steps){
-  if (!steps || !steps.length){ if (ui) ui.steps.style.display='none'; return; }
+  // 执行过程只记录有实际动作的轮次：工具调用、循环终止说明。
+  // 内嵌模式的单轮纯回复没有动作，上面的思考区/正文已经展示过了，别再重复一遍。
+  const useful = (steps || []).filter(s =>
+    (s.tools && s.tools.length) || s.note);
+  if (!useful.length){ if (ui) ui.steps.style.display='none'; return; }
   const box = ui.stepsBody;
   box.innerHTML = '';
-  steps.forEach(function(s){
+  useful.forEach(function(s){
     const row = document.createElement('div'); row.className = 'step';
     const head = document.createElement('div');
     head.className = 'st-head';
     head.textContent = '第 ' + (s.turn||'?') + ' 轮';
     row.appendChild(head);
-    if (s.thinking){
-      const l = document.createElement('div'); l.className = 'st-line';
-      l.textContent = '思考：' + s.thinking; row.appendChild(l);
-    }
-    if (s.text){
-      const l = document.createElement('div'); l.className = 'st-line';
-      l.textContent = '回复：' + s.text; row.appendChild(l);
-    }
     (s.tools||[]).forEach(function(t){
       const l = document.createElement('div'); l.className = 'st-line';
       l.textContent = '调用 ' + (t.name||'?') + '(' + (t.args||'') + ')';

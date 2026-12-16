@@ -1,7 +1,7 @@
 {
   "id": "ai-assistant",
   "name": "AI 助手",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "entry": "main",
   "type": "app",
   "description": "AI 助手：支持 OpenAI 兼容与 Cloudflare Workers AI；系统提示词与参考文档全部由用户在设置里维护，能力清单运行时从通信拓扑动态发现，按结构化契约生成脚本交用户执行",

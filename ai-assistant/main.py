@@ -39,6 +39,7 @@ import json
 import time
 import uuid
 import threading
+from datetime import datetime, timezone, timedelta
 
 import requests
 
@@ -112,6 +113,131 @@ def _add_usage(job, u):
     acc["neurons"] = round(float(acc.get("neurons") or 0)
                            + float(u.get("neurons") or 0), 4)
     job["usage"] = acc
+
+
+# ---------------------------------------------------------------- 用量统计
+# Workers AI 免费额度：每日 10K neurons，UTC 0 点重置（北京时间 08:00）。
+# 直接查 Cloudflare GraphQL Analytics，不本地记账。
+DAILY_NEURONS_QUOTA = 10000
+USAGE_DAYS = 7
+CF_GRAPHQL_URL = "https://api.cloudflare.com/client/v4/graphql"
+
+
+def _usage_aggregate(groups, now):
+    """把 GraphQL 按 (UTC日期, 模型) 的分组聚合为今日 + 近 7 天视图。"""
+    by_day = {}
+    for g in (groups or []):
+        dims = g.get("dimensions") or {}
+        day = str(dims.get("date") or "")
+        if not day:
+            continue
+        s = g.get("sum") or {}
+        row = by_day.setdefault(day, {
+            "neurons": 0.0, "calls": 0, "input_tokens": 0,
+            "output_tokens": 0, "models": [],
+        })
+        neurons = float(s.get("totalNeurons") or 0)
+        calls = int(g.get("count") or 0)
+        row["neurons"] += neurons
+        row["calls"] += calls
+        row["input_tokens"] += int(s.get("totalInputTokens") or 0)
+        row["output_tokens"] += int(s.get("totalOutputTokens") or 0)
+        row["models"].append({
+            "model": str(dims.get("modelId") or ""),
+            "neurons": round(neurons, 4),
+            "calls": calls,
+        })
+
+    today = now.strftime("%Y-%m-%d")
+    cur = by_day.get(today) or {
+        "neurons": 0.0, "calls": 0, "input_tokens": 0,
+        "output_tokens": 0, "models": [],
+    }
+    used = round(cur["neurons"], 4)
+    quota = DAILY_NEURONS_QUOTA
+    pct = round(used / quota * 100, 1) if quota else 0.0
+    reset = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+
+    days = []
+    for i in range(USAGE_DAYS):
+        d = (now - timedelta(days=i)).strftime("%Y-%m-%d")
+        r = by_day.get(d) or {}
+        days.append({
+            "date": d,
+            "neurons": round(float(r.get("neurons") or 0), 4),
+            "calls": int(r.get("calls") or 0),
+            "input_tokens": int(r.get("input_tokens") or 0),
+            "output_tokens": int(r.get("output_tokens") or 0),
+        })
+
+    return {
+        "ok": True,
+        "quota": quota,
+        "today": today,
+        "used": used,
+        "remain": round(max(0.0, quota - used), 4),
+        "pct": pct,
+        "calls": int(cur["calls"]),
+        "input_tokens": int(cur["input_tokens"]),
+        "output_tokens": int(cur["output_tokens"]),
+        "by_model": sorted(cur["models"], key=lambda m: m["neurons"], reverse=True),
+        "reset_utc": reset.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "reset_local": reset.astimezone().strftime("%H:%M"),
+        "days": days,
+    }
+
+
+_USAGE_QUERY = """query($acct: String!, $start: String!, $end: String!) {
+  viewer {
+    accounts(filter: {accountTag: $acct}) {
+      aiInferenceAdaptiveGroups(
+        limit: 1000
+        filter: {datetime_geq: $start, datetime_leq: $end}
+        orderBy: [date_ASC]
+      ) {
+        count
+        sum { totalNeurons totalInputTokens totalOutputTokens }
+        dimensions { date modelId }
+      }
+    }
+  }
+}"""
+
+
+def _usage_stats(ctx):
+    """查 Cloudflare GraphQL 拿 Workers AI 真实用量（UTC 日聚合）。"""
+    cfg = _conf(ctx)
+    if cfg["provider"] != "cloudflare":
+        return {"ok": False, "error": "当前主用账户不是 Cloudflare Workers AI"}
+    account = str(cfg.get("cf_account_id") or "").strip()
+    token = str(cfg.get("api_key") or "").strip()
+    if not account or not token:
+        return {"ok": False, "error": "未配置 Cloudflare Account ID 或 API Token"}
+    now = datetime.now(timezone.utc)
+    start = (now - timedelta(days=USAGE_DAYS - 1)).strftime("%Y-%m-%dT00:00:00Z")
+    end = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        resp = requests.post(
+            CF_GRAPHQL_URL,
+            headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+            json={"query": _USAGE_QUERY,
+                  "variables": {"acct": account, "start": start, "end": end}},
+            timeout=(LLM_CONNECT_TIMEOUT, 30),
+        )
+        data = resp.json()
+    except Exception as e:
+        return {"ok": False, "error": "查询用量失败：%s" % e}
+    if data.get("errors"):
+        err = data["errors"][0]
+        msg = err.get("message", "unknown error") if isinstance(err, dict) else str(err)
+        if "not authorized" in str(msg).lower():
+            msg = "Token 缺少 Account Analytics: Read 权限"
+        return {"ok": False, "error": "查询用量失败：%s" % msg}
+    try:
+        groups = data["data"]["viewer"]["accounts"][0]["aiInferenceAdaptiveGroups"] or []
+    except Exception:
+        return {"ok": False, "error": "用量响应格式异常"}
+    return _usage_aggregate(groups, now)
 
 
 def _brief(value, limit=300):
@@ -1524,6 +1650,7 @@ def setup(ctx):
     ctx.route.post("/run", run)
     ctx.route.get("/config", config_get)
     ctx.route.post("/config", config_set)
+    ctx.route.get("/usage", lambda: _usage_stats(ctx))
     ctx.route.post("/models", lambda action="", model="", label="",
                    tags="", price_in=None, price_out=None, provider="":
                    models_action(ctx, action, model, label, tags,

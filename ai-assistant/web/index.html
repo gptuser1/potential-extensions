@@ -98,10 +98,25 @@
   #dirBrowser .foot{padding:8px;border-top:1px solid #2a2a38;text-align:right}
   #dirBrowser .foot button{background:var(--ac);color:#fff;border:0;border-radius:8px;padding:6px 14px;font-size:12px}
   /* 会话工具栏与历史抽屉 */
-  #sbar{flex-shrink:0;display:flex;align-items:center;gap:8px;padding:12px 16px 8px;border-bottom:1px solid #2a2a38}
-  #sbar .title{flex:1;font-size:13px;color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #sbar{flex-shrink:0;display:grid;grid-template-columns:auto 1fr auto;grid-template-areas:"hist title new" "usage usage model";align-items:center;gap:6px 8px;padding:8px 16px;border-bottom:1px solid #2a2a38}
+  #histbtn{grid-area:hist}
+  #sbar .title{grid-area:title;font-size:13px;color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #snew{grid-area:new}
   #sbar button{background:var(--card);color:var(--fg);border:1px solid #333;border-radius:8px;padding:5px 10px;font-size:12px}
-  #sbar .model-chip{max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#b9a8ff;border-color:#4a3d7a}
+  #usagebtn{grid-area:usage;justify-self:start;white-space:nowrap}
+  #sbar .model-chip{grid-area:model;justify-self:end;max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#b9a8ff;border-color:#4a3d7a}
+  #umask{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:flex-end;justify-content:center;z-index:11}
+  #umask.show{display:flex}
+  #upanel{background:var(--card);width:min(100%,560px);max-height:88vh;overflow-y:auto;overscroll-behavior:contain;border:1px solid #333;border-radius:16px 16px 0 0;padding:16px}
+  #upanel .mhead{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+  #upanel .mhead h3{margin:0;font-size:15px}
+  #upanel .mhead button{margin-left:auto;background:#2a2a3d;color:var(--fg);border:1px solid #333;border-radius:8px;padding:6px 12px;font-size:12px}
+  #upanel h4{font-size:12px;color:var(--mut);margin:14px 2px 8px;font-weight:600}
+  .ubar{height:10px;background:#2a2a38;border-radius:6px;overflow:hidden;margin:8px 0}
+  .ubar i{display:block;height:100%;border-radius:6px}
+  .umeta{font-size:12px;color:var(--mut)}
+  .urow{display:flex;justify-content:space-between;font-size:12px;padding:6px 2px;border-bottom:1px solid #20202c}
+  .urow:last-child{border-bottom:0}
   /* 模型库：平铺卡片，每张一横行，费用 / 神经元 / 能力标签 / 操作一目了然 */
   #mmask{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:flex-end;justify-content:center;z-index:11}
   #mmask.show{display:flex}
@@ -149,6 +164,7 @@
 <div id="sbar">
   <button id="histbtn" title="历史对话">☰ 历史</button>
   <span class="title" id="stitle">新对话</span>
+  <button id="usagebtn" title="用量">-- / 10K</button>
   <button id="modelbtn" class="model-chip" title="模型">模型</button>
   <button id="snew" title="新建对话">＋ 新对话</button>
 </div>
@@ -281,6 +297,13 @@
       </div>
     </div>
     <div id="modelList" style="margin-top:10px"></div>
+  </div>
+</div>
+
+<div id="umask">
+  <div id="upanel">
+    <div class="mhead"><h3>用量</h3><button type="button" id="uclose">关闭</button></div>
+    <div id="uBody"></div>
   </div>
 </div>
 
@@ -491,6 +514,7 @@ async function send(){
       ui.body.innerHTML = '<span class="err">'+p.error+'</span>';
       showUsage(ui.usage, p.usage, p.usage_rounds);
       showSteps(ui, p.steps);  // 出错时也要能看到每轮做了什么
+      refreshUsage();
       return;
     }
     const r = renderReply(p.reply||'');
@@ -503,6 +527,7 @@ async function send(){
     // 会话标题/时间变了，刷新历史抽屉和顶栏标题
     if (started.session_id) curSid = started.session_id;
     loadSessions();
+    refreshUsage();
   }, 600);
 }
 
@@ -1062,6 +1087,59 @@ $doc('docEditSave').onclick = async function(){
   } catch(e){ tip.style.display='block'; tip.textContent='保存文档失败：'+e.message; }
 };
 
+// ---- 用量统计（Cloudflare GraphQL，UTC 日聚合，每日 10K neurons，UTC 0 点重置） ----
+function usageColor(pct){
+  if (pct >= 100) return '#f44336';
+  if (pct >= 80) return '#ff9800';
+  if (pct >= 50) return '#e6b800';
+  return '#4caf50';
+}
+let usageData = null;
+async function refreshUsage(){
+  const btn = document.getElementById('usagebtn');
+  let d;
+  try { d = await api('usage'); } catch(e){ d = {ok:false, error:e.message}; }
+  usageData = d;
+  if (!d.ok){ btn.textContent = '-- / 10K'; btn.style.color = ''; btn.title = d.error || '用量'; return; }
+  btn.textContent = Math.round(Number(d.used) || 0) + ' / ' + Math.round(Number(d.quota) / 1000) + 'K';
+  btn.style.color = usageColor(Number(d.pct) || 0);
+}
+function renderUsage(){
+  const d = usageData;
+  const body = document.getElementById('uBody');
+  if (!d){ body.innerHTML = '<div class="hint">加载中…</div>'; return; }
+  if (!d.ok){ body.innerHTML = '<div class="hint">' + esc(d.error || '读取失败') + '</div>'; return; }
+  const col = usageColor(Number(d.pct) || 0);
+  const w = Math.min(100, Number(d.pct) || 0);
+  let h = '<div class="umeta">今日 <b style="color:' + col + '">' + Number(d.used).toFixed(1) +
+    '</b> / ' + d.quota + ' neurons · ' + Number(d.pct).toFixed(1) + '%</div>';
+  h += '<div class="ubar"><i style="width:' + w + '%;background:' + col + '"></i></div>';
+  h += '<div class="umeta">剩余 ' + Number(d.remain).toFixed(1) + ' · ' + esc(d.reset_local) + ' 重置</div>';
+  if ((d.by_model || []).length){
+    h += '<h4>今日 · 按模型</h4>';
+    for (const m of d.by_model){
+      h += '<div class="urow"><span>' + esc(m.model) + ' × ' + m.calls + '</span><span>' +
+        Number(m.neurons).toFixed(1) + '</span></div>';
+    }
+  }
+  h += '<h4>近 7 天</h4>';
+  for (const r of (d.days || [])){
+    h += '<div class="urow"><span>' + esc(r.date) + ' × ' + r.calls + '</span><span>' +
+      Number(r.neurons).toFixed(1) + '</span></div>';
+  }
+  body.innerHTML = h;
+}
+document.getElementById('usagebtn').onclick = async ()=>{
+  document.getElementById('umask').classList.add('show');
+  renderUsage();
+  await refreshUsage();
+  renderUsage();
+};
+document.getElementById('uclose').onclick = ()=> document.getElementById('umask').classList.remove('show');
+document.getElementById('umask').addEventListener('click', e=>{
+  if (e.target === document.getElementById('umask')) document.getElementById('umask').classList.remove('show');
+});
+
 // 启动：恢复会话列表（自动打开最近一条并回放正文），未配 key 时给提示
 (async ()=>{
   await loadSessions(true);
@@ -1073,6 +1151,7 @@ $doc('docEditSave').onclick = async function(){
   if (!cfg.has_api_key){
     add('assistant', '<span class="hint">首次使用请点 ⚙ 添加一个账户（Token / Key），否则请求会失败。</span>');
   }
+  refreshUsage();
 })();
 
 if (window.__onShow) window.__onShow = () => {};

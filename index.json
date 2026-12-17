@@ -229,7 +229,7 @@
     {
       "id": "ai-assistant",
       "name": "AI 助手",
-      "version": "1.5.1",
+      "version": "1.5.2",
       "description": "AI 助手：模型库平铺卡片（费用/神经元/能力）、多会话、系统提示词与参考文档由用户维护，能力清单运行时动态发现",
       "color": "#7C5CFF",
       "permissions": [
@@ -248,7 +248,7 @@
     {
       "id": "repl",
       "name": "Python REPL",
-      "version": "1.5.3",
+      "version": "1.5.4",
       "description": "手机上的 Python 交互解释器：变量跨输入保留，可按 / 开头的虚拟路径执行文件，通过跨扩展服务调用其他扩展，并把脚本执行能力作为 repl.run 服务对外提供",
       "color": "#3DDC84",
       "permissions": [

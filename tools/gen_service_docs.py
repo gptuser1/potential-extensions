@@ -27,7 +27,7 @@ gen_service_docs.py — 从各扩展 main.py 顶部 docstring 的围栏块生成
            returns:
              success: {example: {ok: true, stdout: "", vars: [], path: "/<卷名>/scripts/plot.py"}, notes: ["..."]}
              failure: {raises: false, example: {ok: false, error: "FileNotFoundError: ..."}}
-           constraints: ["5s 看门狗", "共享持久命名空间"]
+           constraints: ["受内核看门狗限制（默认 5s，用户可调大）", "共享持久命名空间"]
        side_effects: {vfs: "读取脚本；产物落共享卷"}
        example: |
          ctx.use("repl.run").run_file("/<卷名>/scripts/plot.py")

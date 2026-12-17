@@ -13,9 +13,10 @@
     典型用法：别的扩展把脚本写到 vfs 共享卷，再把虚拟路径交给本服务执行。
 
 稳定性：
-  * 内核 watchdog 对 /eval 调用有默认 5s 超时，死循环会被注入 CallTimeout
-    并停掉扩展。CallTimeout 继承 BaseException，下面只 except Exception，
-    不会吞掉超时信号。前端提示「单次约 5 秒上限」，要长任务请用 task。
+  * 内核 watchdog 对 /eval 调用有超时（默认 5s，用户可在内核设置里调大），
+    死循环会被注入 CallTimeout 并停掉扩展。CallTimeout 继承 BaseException，
+    下面只 except Exception，不会吞掉超时信号。长任务用 ctx.task，
+    或先请用户把看门狗超时调大。
   * 这是自用扩展，ns 里是用户自己的代码，不做沙箱；能力边界就是 ctx 的权限。
 
 .. service-api:: repl.run
@@ -36,7 +37,7 @@
          failure:
            raises: false
            example: {ok: false, error: "FileNotFoundError: /<卷名>/scripts/plot.py", ms: 1.0}
-       constraints: ["5s 看门狗：同步执行，单次约 5 秒上限", "无沙箱：与 repl UI 共享同一持久命名空间", "只走 vfs 虚拟绝对路径，不碰 ctx.fs 私有区"]
+       constraints: ["受内核看门狗限制（默认 5s，用户可调大）：同步执行，超时会被中断并停止扩展；长任务放 ctx.task 或先请用户调大超时", "无沙箱：与 repl UI 共享同一持久命名空间", "只走 vfs 虚拟绝对路径，不碰 ctx.fs 私有区"]
      - name: run
        signature: "run(code) -> dict"
        desc: 直接执行一段 Python 源码字符串（不落盘），签名与返回同 run_file，但无 path 字段。
@@ -91,7 +92,7 @@ def _help():
         "  dir(ctx) 列出全部能力；ctx.list_services() 看注册的服务\n"
         "  末行写表达式会回显值；print() 的输出单独显示\n"
         "  for / def / 括号未闭合会进入续行（提示符变 ...），写完再运行\n"
-        "  单次执行约 5 秒上限；重活用 ctx.task.every/at\n"
+        "  单次执行受内核看门狗限制（默认 5s，用户可调大）；重活用 ctx.task.every/at，或先请用户调大超时\n"
         "  /reset 清空命名空间"
     )
 

@@ -75,6 +75,9 @@ POOL_TIMEOUT = 4
 # 最优镜像缓存：只记前缀 + 时间戳，写本扩展私有 kv，不碰 fs/cache/临时文件。
 BEST_KEY = "best"
 BEST_MAX_AGE = 6 * 3600          # 超过 6 小时的测速结果视为过期
+HISTORY_KEY = "history"          # 最近几次测速的排名摘要（新在前）
+HISTORY_MAX = 5
+HISTORY_TOP = 3
 SERVICE = "gh-mirror-bench.mirror"
 
 # 已知坏节点，与 gh-clone.sh 的排除项一致
@@ -315,16 +318,54 @@ def _clean_targets(value):
 
 
 def _remember_best(ctx, results):
-    """把阶段二排名第一的可用镜像记进私有 kv；没有可用项则不动旧记录。"""
-    for item in results:
-        if not item.get("ok") or not item.get("mirror"):
-            continue
-        ctx.kv.set(BEST_KEY, {
-            "mirror": item["mirror"],
-            "eq": item.get("eq"),
-            "at": int(time.time()),
-        })
+    """把阶段二排名第一的可用镜像记进私有 kv；没有可用项则不动旧记录。
+
+    同时把本次前三名摘要追加进历史，保留最近 HISTORY_MAX 次，避免页面
+    刷新后结果丢失、下次只能重测。"""
+    ok = [item for item in results if item.get("ok") and item.get("mirror")]
+    if not ok:
         return
+    now = int(time.time())
+    top = ok[0]
+    ctx.kv.set(BEST_KEY, {
+        "mirror": top["mirror"],
+        "eq": top.get("eq"),
+        "at": now,
+    })
+    record = {
+        "at": now,
+        "top": [
+            {"mirror": item["mirror"], "eq": item.get("eq"),
+             "ttfb": item.get("ttfb"), "speed": item.get("speed")}
+            for item in ok[:HISTORY_TOP]
+        ],
+        "tested": len(results),
+    }
+    hist = _read_history(ctx)
+    hist.insert(0, record)
+    ctx.kv.set(HISTORY_KEY, hist[:HISTORY_MAX])
+
+
+def _read_history(ctx):
+    raw = ctx.kv.get(HISTORY_KEY)
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for rec in raw[:HISTORY_MAX]:
+        if not isinstance(rec, dict) or not isinstance(rec.get("top"), list):
+            continue
+        top = []
+        for item in rec["top"][:HISTORY_TOP]:
+            if isinstance(item, dict) and isinstance(item.get("mirror"), str):
+                top.append(item)
+        if not top:
+            continue
+        out.append({
+            "at": int(rec.get("at") or 0),
+            "top": top,
+            "tested": int(rec.get("tested") or 0),
+        })
+    return out
 
 
 def _read_best(ctx):
@@ -357,6 +398,7 @@ def setup(ctx):
             "sample": SAMPLE,
             "limit": BENCH_LIMIT,
             "best": _read_best(ctx),
+            "history": _read_history(ctx),
         }
 
     def nodes(url=""):
@@ -391,7 +433,8 @@ def setup(ctx):
             done.append({"mirror": mirror, "ok": False, "error": "超时未完成"})
         done.sort(key=lambda item: (not item["ok"], item.get("eq", 99)))
         _remember_best(ctx, done)
-        return {"ok": True, "results": done, "best": _read_best(ctx)}
+        return {"ok": True, "results": done, "best": _read_best(ctx),
+                "history": _read_history(ctx)}
 
     ctx.route.get("/state", state)
     ctx.route.post("/nodes", nodes)

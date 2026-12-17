@@ -67,6 +67,15 @@ summary{cursor:pointer;color:var(--dim);font-size:12.5px;user-select:none}
 .fail-list li{font:11.5px/1.4 ui-monospace,Menlo,monospace;color:var(--dim);
   overflow-wrap:anywhere;display:flex;gap:8px}
 .fail-list li .why{color:var(--err);margin-left:auto;flex:0 0 auto}
+.hist{border-top:1px solid var(--line);margin-top:12px;padding-top:10px}
+.hist-title{font-size:12px;color:var(--dim);margin-bottom:6px}
+.hist-rec{padding:6px 0;border-bottom:1px solid var(--line)}
+.hist-rec:last-child{border-bottom:0}
+.hist-when{font-size:11px;color:var(--dim);font-variant-numeric:tabular-nums}
+.hist-row{display:flex;gap:8px;align-items:baseline;font-size:12px;margin-top:3px}
+.hist-row .mir{flex:1;min-width:0;font-family:ui-monospace,Menlo,monospace;
+  overflow-wrap:anywhere}
+.hist-row .eq{flex:0 0 auto;color:var(--dim);font-variant-numeric:tabular-nums}
 </style>
 </head>
 <body>
@@ -103,6 +112,11 @@ summary{cursor:pointer;color:var(--dim);font-size:12.5px;user-select:none}
       <summary id="failsum">不可用镜像</summary>
       <ul class="fail-list" id="fails"></ul>
     </details>
+  </div>
+
+  <div class="panel" id="histbox" hidden>
+    <div class="hist-title">最近测速</div>
+    <div id="hist"></div>
   </div>
 </main>
 <script>
@@ -216,6 +230,41 @@ summary{cursor:pointer;color:var(--dim);font-size:12.5px;user-select:none}
     });
   }
 
+  function fmtWhen(at){
+    if (!at) return '—';
+    var d = new Date(at * 1000);
+    var p = function(n){ return n < 10 ? '0' + n : '' + n; };
+    return (d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+  function renderHistory(hist){
+    hist = hist || [];
+    $('histbox').hidden = hist.length === 0;
+    var box = $('hist');
+    box.innerHTML = '';
+    hist.forEach(function(rec){
+      var wrap = document.createElement('div');
+      wrap.className = 'hist-rec';
+      var when = document.createElement('div');
+      when.className = 'hist-when';
+      when.textContent = fmtWhen(rec.at) + (rec.tested ? ' · 测了 ' + rec.tested + ' 个' : '');
+      wrap.appendChild(when);
+      (rec.top || []).forEach(function(item){
+        var row = document.createElement('div');
+        row.className = 'hist-row';
+        var mir = document.createElement('span');
+        mir.className = 'mir';
+        mir.textContent = trim(item.mirror || '');
+        var eq = document.createElement('span');
+        eq.className = 'eq';
+        eq.textContent = fmtMs(item.eq);
+        row.appendChild(mir);
+        row.appendChild(eq);
+        wrap.appendChild(row);
+      });
+      box.appendChild(wrap);
+    });
+  }
+
   function renderFails(fails){
     var box = $('failbox'), ul = $('fails');
     ul.innerHTML = '';
@@ -285,6 +334,7 @@ summary{cursor:pointer;color:var(--dim);font-size:12.5px;user-select:none}
       var bench = await api('bench', {targets: top});
       var ranked = bench.results.filter(function(x){ return x.ok; }).slice(0, 3);
       render(ranked);
+      renderHistory(bench.history);
       bench.results.forEach(function(item){
         if (!item.ok) fails.push(item);
       });
@@ -314,6 +364,7 @@ summary{cursor:pointer;color:var(--dim);font-size:12.5px;user-select:none}
     $('tgt').textContent = data.target.replace(/^https?:\/\//, '');
     $('sample').textContent = fmtSize(data.sample);
     if (!src.value) src.value = POOL;
+    renderHistory(data.history);
   }).catch(function(err){
     say('读取配置失败：' + err.message, 'err');
   });

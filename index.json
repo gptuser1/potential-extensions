@@ -112,7 +112,7 @@
     {
       "id": "gh-mirror-bench",
       "name": "GitHub 镜像测速",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "description": "对 GitHub 加速镜像做真实 HTTP 下载测速：输入单个镜像或节点池 JSON，按 512KiB 等效耗时排名，给出可用镜像前缀",
       "color": "#E36209",
       "permissions": [

@@ -1,0 +1,448 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<base href="/ext/aa-scores/">
+<title>AA 模型得分</title>
+<style>
+:root{
+  --bg:#0F172A; --card:#1B2336; --line:rgba(148,163,184,.24); --line-strong:rgba(148,163,184,.4);
+  --text:#F8FAFC; --muted:#94A3B8; --faint:#64748B;
+  --accent:#22C55E; --accent-dim:rgba(34,197,94,.14); --err:#F87171; --warn:#FBBF24;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+html,body{margin:0;background:var(--bg);color:var(--text)}
+body{font:15px/1.5 -apple-system,"Noto Sans SC","PingFang SC",system-ui,sans-serif;
+  padding:0 0 calc(28px + env(safe-area-inset-bottom));overscroll-behavior-y:contain}
+a{color:var(--accent)}
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+.top{padding:18px 16px 8px;max-width:760px;margin:0 auto}
+.brand{display:flex;align-items:center;gap:11px}
+.logo{flex:0 0 40px;width:40px;height:40px;border-radius:11px;background:#131C2E;
+  border:1px solid var(--line);display:flex;align-items:center;justify-content:center;color:var(--accent)}
+.logo svg{width:22px;height:22px}
+h1{margin:0;font-size:19px;font-weight:650;letter-spacing:.2px}
+.sub{margin:1px 0 0;font-size:12px;color:var(--muted)}
+
+main{padding:6px 16px 0;max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:13px}
+.cfg-row{display:flex;gap:8px;align-items:center}
+.cfg-row + .cfg-row{margin-top:10px}
+.cfg-row.between{justify-content:space-between}
+.cfg-row input[type=password],.cfg-row input[type=text]{
+  flex:1;min-width:0;min-height:44px;padding:0 12px;border-radius:10px;border:1px solid var(--line);
+  background:#0F172A;font-family:var(--mono);font-size:13px;outline:none}
+.cfg-row input:focus{border-color:var(--accent)}
+.btn{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line-strong);
+  background:#22304A;cursor:pointer;font-weight:600;font-size:14px;white-space:nowrap;
+  transition:background .2s,border-color .2s}
+.btn:hover:not(:disabled){background:#2A3A57}
+.btn:disabled{opacity:.5;cursor:default}
+.btn.ghost{background:transparent;color:var(--muted)}
+.btn.ghost:hover:not(:disabled){color:var(--text);border-color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#06210F}
+.btn.primary:hover:not(:disabled){background:#36D46E}
+.meta{font-size:12px;color:var(--muted);font-family:var(--mono);overflow-wrap:anywhere}
+.flash{margin-top:10px;padding:9px 11px;border-radius:9px;font-size:12.5px;border:1px solid var(--line);
+  color:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere}
+.flash.err{color:var(--err);border-color:rgba(248,113,113,.4)}
+.flash.ok{color:var(--accent);border-color:rgba(34,197,94,.4)}
+.flash.warn{color:var(--warn);border-color:rgba(251,191,36,.4)}
+
+.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.kpis > div{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-width:0}
+.kpis .k{display:block;font-size:11px;color:var(--muted);margin-bottom:2px}
+.kpis b{font-size:15px;font-weight:600;font-family:var(--mono);white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis;display:block}
+#kAt{font-size:12.5px}
+
+.searchbar{display:flex;gap:8px;align-items:center}
+.search-wrap{position:relative;flex:1;min-width:0}
+.search-wrap svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);
+  width:17px;height:17px;color:var(--faint);pointer-events:none}
+#q{width:100%;min-height:44px;padding:0 12px 0 36px;border-radius:11px;
+  border:1px solid var(--line);background:#0F172A;font-size:14px;outline:none}
+#q:focus{border-color:var(--accent)}
+#q::-webkit-search-cancel-button{-webkit-appearance:none}
+#sort{min-height:44px;padding:0 10px;border-radius:11px;border:1px solid var(--line);
+  background:var(--card);font-size:13px;max-width:132px}
+.count{font-size:12px;color:var(--muted);font-family:var(--mono);margin:-4px 2px 0}
+
+.list{display:flex;flex-direction:column;gap:10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:13px 14px}
+.card.best{border-color:rgba(34,197,94,.45)}
+.c-head{display:flex;gap:10px;align-items:flex-start}
+.c-rank{flex:0 0 26px;font-family:var(--mono);font-size:12px;color:var(--faint);padding-top:4px;
+  font-variant-numeric:tabular-nums}
+.c-main{flex:1;min-width:0}
+.c-name{font-size:15px;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
+.c-by{margin-top:2px;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.c-score{flex:0 0 auto;text-align:right;padding-left:6px}
+.c-score .num{font-family:var(--mono);font-size:22px;font-weight:700;color:var(--accent);
+  line-height:1.1;font-variant-numeric:tabular-nums}
+.c-score .cap{display:block;font-size:10px;color:var(--muted);letter-spacing:.3px}
+
+.c-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px 10px;margin-top:11px;
+  padding-top:10px;border-top:1px solid var(--line)}
+.stat{min-width:0}
+.stat .k{display:block;font-size:10.5px;color:var(--muted)}
+.stat b{font-family:var(--mono);font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;
+  overflow-wrap:anywhere}
+
+details.more{margin-top:10px}
+details.more summary{cursor:pointer;font-size:12px;color:var(--muted);min-height:32px;
+  display:flex;align-items:center;user-select:none}
+details.more summary:hover{color:var(--text)}
+.evals{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px;margin-top:4px}
+.ev{display:flex;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--muted);
+  padding:2px 0;border-bottom:1px dashed rgba(148,163,184,.12)}
+.ev span:first-child{overflow-wrap:anywhere}
+.ev b{font-family:var(--mono);color:var(--text);font-weight:500;font-variant-numeric:tabular-nums}
+
+.empty{background:var(--card);border:1px dashed var(--line-strong);border-radius:14px;
+  padding:26px 18px;text-align:center;color:var(--muted);font-size:13px;line-height:1.7}
+.empty b{display:block;color:var(--text);font-size:14px;margin-bottom:4px}
+.loadmore{width:100%}
+
+footer{margin-top:6px;font-size:11.5px;color:var(--faint);text-align:center}
+footer a{color:var(--muted)}
+@media (min-width:600px){ .c-stats{grid-template-columns:repeat(6,1fr)} }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="logo" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="13" width="3.4" height="7" rx="1"/><rect x="8.2" y="9" width="3.4" height="11" rx="1" opacity=".75"/><rect x="13.4" y="5" width="3.4" height="15" rx="1" opacity=".9"/><rect x="18.6" y="2" width="3.4" height="18" rx="1"/></svg>
+    </span>
+    <div>
+      <h1>AA 模型得分</h1>
+      <p class="sub">Artificial Analysis 模型评测数据</p>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="panel">
+    <div class="cfg-row">
+      <input id="key" type="password" placeholder="API Key（x-api-key）" autocomplete="off" spellcheck="false" aria-label="Artificial Analysis API Key">
+      <button id="saveKey" class="btn" type="button">保存</button>
+    </div>
+    <div class="cfg-row between">
+      <span id="keyState" class="meta">未设置 Key</span>
+      <button id="refresh" class="btn ghost" type="button">刷新数据</button>
+    </div>
+    <div id="flash" class="flash" hidden></div>
+  </section>
+
+  <section id="kpis" class="kpis" hidden>
+    <div><span class="k">模型</span><b id="kCount">—</b></div>
+    <div><span class="k">指数版本</span><b id="kVer">—</b></div>
+    <div><span class="k">更新</span><b id="kAt">—</b></div>
+  </section>
+
+  <div class="searchbar">
+    <div class="search-wrap">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+      <input id="q" type="search" placeholder="搜模型 / 创作者 / slug" spellcheck="false" aria-label="搜索模型">
+    </div>
+    <select id="sort" aria-label="排序">
+      <option value="intel">智能指数</option>
+      <option value="coding">编程指数</option>
+      <option value="price">价格最低</option>
+      <option value="speed">速度最快</option>
+    </select>
+  </div>
+  <div id="count" class="count"></div>
+
+  <div id="list" class="list"></div>
+  <div id="empty" class="empty" hidden></div>
+  <footer>数据来源 <a href="https://artificialanalysis.ai/" target="_blank" rel="noopener">Artificial Analysis</a></footer>
+</main>
+
+<script>
+(function(){
+  var $ = function(id){ return document.getElementById(id); };
+  var keyInput = $('key'), saveBtn = $('saveKey'), refreshBtn = $('refresh');
+  var flash = $('flash'), listEl = $('list'), emptyEl = $('empty'), countEl = $('count');
+  var qEl = $('q'), sortEl = $('sort');
+  var hasKey = false, items = [], meta = {}, busy = false, showLimit = 60;
+
+  var LABELS = {
+    artificial_analysis_intelligence_index: '智能指数',
+    artificial_analysis_coding_index: '编程',
+    artificial_analysis_agentic_index: 'Agentic',
+    artificial_analysis_finance_and_accounting_index: '金融会计',
+    artificial_analysis_strategy_and_ops_index: '战略运营',
+    artificial_analysis_legal_index: '法律',
+    artificial_analysis_healthcare_and_medical_index: '医疗',
+    artificial_analysis_engineering_index: '工程',
+    artificial_analysis_economics_index: '经济',
+    artificial_analysis_openness_index: '开放度',
+    artificial_analysis_cyber_index: '网络安全',
+    artificial_analysis_multilingual_index: '多语言'
+  };
+  var KEY_ORDER = [
+    'artificial_analysis_intelligence_index','artificial_analysis_coding_index',
+    'artificial_analysis_agentic_index','artificial_analysis_finance_and_accounting_index',
+    'artificial_analysis_strategy_and_ops_index','artificial_analysis_legal_index',
+    'artificial_analysis_healthcare_and_medical_index','artificial_analysis_engineering_index',
+    'artificial_analysis_economics_index','artificial_analysis_openness_index',
+    'artificial_analysis_cyber_index','artificial_analysis_multilingual_index'
+  ];
+
+  function api(path, payload){
+    return fetch('api/' + path, {
+      method: payload ? 'POST' : 'GET',
+      headers: payload ? {'Content-Type': 'application/json'} : {},
+      body: payload ? JSON.stringify(payload) : undefined,
+      cache: 'no-store'
+    }).then(function(r){
+      return r.json().catch(function(){ throw new Error('HTTP ' + r.status); });
+    }).then(function(data){
+      if (!data || !data.ok) throw new Error((data && data.error) || '请求失败');
+      return data;
+    });
+  }
+  function say(text, kind){
+    if (!text){ flash.hidden = true; flash.textContent = ''; return; }
+    flash.hidden = false; flash.className = 'flash' + (kind ? ' ' + kind : '');
+    flash.textContent = text;
+  }
+  function isNum(v){ return typeof v === 'number' && isFinite(v); }
+  function fmt(v, digits){
+    if (!isNum(v)) return '—';
+    if (digits === 0) return String(Math.round(v));
+    return (Math.abs(v) >= 100 ? Math.round(v) : v.toFixed(digits == null ? 1 : digits));
+  }
+  function fmtPrice(v){
+    if (!isNum(v)) return '—';
+    if (v === 0) return '0';
+    return '$' + (v >= 10 ? v.toFixed(1) : v.toFixed(2));
+  }
+  function fmtWhen(ts){
+    if (!ts) return '—';
+    var d = new Date(ts * 1000), p = function(n){ return n < 10 ? '0' + n : '' + n; };
+    return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+  function labelOf(k){ return LABELS[k] || k.replace(/^artificial_analysis_/, '').replace(/_/g, ' '); }
+  function intel(it){ var v = it.evaluations && it.evaluations.artificial_analysis_intelligence_index; return isNum(v) ? v : null; }
+
+  function renderEmpty(title, desc){
+    emptyEl.innerHTML = '';
+    var b = document.createElement('b'); b.textContent = title;
+    var p = document.createElement('div'); p.textContent = desc || '';
+    emptyEl.appendChild(b); emptyEl.appendChild(p);
+    emptyEl.hidden = false;
+  }
+
+  function stat(k, v){
+    var box = document.createElement('div'); box.className = 'stat';
+    var kk = document.createElement('span'); kk.className = 'k'; kk.textContent = k;
+    var vv = document.createElement('b'); vv.textContent = v;
+    box.appendChild(kk); box.appendChild(vv);
+    return box;
+  }
+
+  function makeCard(it, rank){
+    var card = document.createElement('article');
+    card.className = 'card' + (rank === 1 ? ' best' : '');
+
+    var head = document.createElement('div'); head.className = 'c-head';
+    var rk = document.createElement('div'); rk.className = 'c-rank'; rk.textContent = '#' + rank;
+    var main = document.createElement('div'); main.className = 'c-main';
+    var name = document.createElement('div'); name.className = 'c-name'; name.textContent = it.name;
+    var by = document.createElement('div'); by.className = 'c-by';
+    by.textContent = [it.creator, it.release_date, it.slug].filter(Boolean).join(' · ');
+    main.appendChild(name); main.appendChild(by);
+    var sc = document.createElement('div'); sc.className = 'c-score';
+    var num = document.createElement('div'); num.className = 'num'; num.textContent = fmt(intel(it), 1);
+    var cap = document.createElement('span'); cap.className = 'cap'; cap.textContent = '智能指数';
+    sc.appendChild(num); sc.appendChild(cap);
+    head.appendChild(rk); head.appendChild(main); head.appendChild(sc);
+    card.appendChild(head);
+
+    var ev = it.evaluations || {};
+    var pr = it.pricing || {};
+    var pf = it.perf || {};
+    var stats = document.createElement('div'); stats.className = 'c-stats';
+    stats.appendChild(stat('编程', fmt(ev.artificial_analysis_coding_index, 1)));
+    stats.appendChild(stat('Agentic', fmt(ev.artificial_analysis_agentic_index, 1)));
+    stats.appendChild(stat('速度', isNum(pf.tps) ? fmt(pf.tps, 0) + ' t/s' : '—'));
+    stats.appendChild(stat('首 token', isNum(pf.ttft) ? fmt(pf.ttft, 2) + ' s' : '—'));
+    stats.appendChild(stat('输入 $/M', fmtPrice(pr.input)));
+    stats.appendChild(stat('输出 $/M', fmtPrice(pr.output)));
+    card.appendChild(stats);
+
+    var keys = Object.keys(ev);
+    if (keys.length){
+      var det = document.createElement('details'); det.className = 'more';
+      var sum = document.createElement('summary'); sum.textContent = '全部指标（' + keys.length + '）';
+      det.appendChild(sum);
+      var grid = document.createElement('div'); grid.className = 'evals';
+      keys.sort(function(a, b){
+        var ia = KEY_ORDER.indexOf(a), ib = KEY_ORDER.indexOf(b);
+        if (ia >= 0 || ib >= 0){
+          if (ia < 0) return 1;
+          if (ib < 0) return -1;
+          return ia - ib;
+        }
+        return a.localeCompare(b);
+      });
+      keys.forEach(function(k){
+        var row = document.createElement('div'); row.className = 'ev';
+        var n = document.createElement('span'); n.textContent = labelOf(k);
+        var v = document.createElement('b'); v.textContent = fmt(ev[k], Math.abs(ev[k]) < 1 ? 2 : 1);
+        row.appendChild(n); row.appendChild(v);
+        grid.appendChild(row);
+      });
+      det.appendChild(grid);
+      card.appendChild(det);
+    }
+    return card;
+  }
+
+  function render(){
+    var q = (qEl.value || '').trim().toLowerCase();
+    var sort = sortEl.value;
+    var arr = items.slice();
+    if (q){
+      arr = arr.filter(function(it){
+        return (it.name || '').toLowerCase().indexOf(q) >= 0
+          || (it.slug || '').toLowerCase().indexOf(q) >= 0
+          || (it.creator || '').toLowerCase().indexOf(q) >= 0;
+      });
+    }
+    function val(it, mode){
+      var ev = it.evaluations || {};
+      if (mode === 'coding') return ev.artificial_analysis_coding_index;
+      if (mode === 'price') return it.pricing && it.pricing.input;
+      if (mode === 'speed') return it.perf && it.perf.tps;
+      return ev.artificial_analysis_intelligence_index;
+    }
+    arr.sort(function(a, b){
+      var va = val(a, sort), vb = val(b, sort);
+      var na = isNum(va), nb = isNum(vb);
+      if (na && !nb) return -1;
+      if (!na && nb) return 1;
+      if (!na && !nb) return (a.name || '').localeCompare(b.name || '');
+      return sort === 'price' ? va - vb : vb - va;
+    });
+
+    listEl.innerHTML = '';
+    $('kpis').hidden = items.length === 0;
+    if (items.length){
+      $('kCount').textContent = String(meta.count || items.length);
+      $('kVer').textContent = meta.ii_version != null ? 'v' + meta.ii_version : '—';
+      $('kAt').textContent = fmtWhen(meta.fetched_at);
+    }
+    countEl.textContent = items.length ? ('显示 ' + Math.min(arr.length, showLimit) + ' / ' + arr.length + ' 个匹配') : '';
+
+    if (!items.length){
+      if (!hasKey) renderEmpty('先填写 API Key', '填好上面的 Key 点「保存」，再点「刷新数据」拉取模型列表。');
+      else renderEmpty('还没有数据', '点「刷新数据」从 Artificial Analysis 拉取模型列表。');
+      return;
+    }
+    if (!arr.length){
+      emptyEl.hidden = false;
+      renderEmpty('没有匹配的模型', q ? '换个关键词试试，可搜模型名、创作者或 slug。' : '');
+      return;
+    }
+    emptyEl.hidden = true;
+    arr.slice(0, showLimit).forEach(function(it, i){ listEl.appendChild(makeCard(it, i + 1)); });
+    if (arr.length > showLimit){
+      var btn = document.createElement('button');
+      btn.className = 'btn ghost loadmore';
+      btn.textContent = '显示更多（' + (arr.length - showLimit) + '）';
+      btn.onclick = function(){ showLimit += 60; render(); };
+      listEl.appendChild(btn);
+    }
+  }
+
+  function setBusy(on){ busy = on; refreshBtn.disabled = on; saveBtn.disabled = on; }
+
+  async function loadAll(){
+    var st = await api('state');
+    hasKey = !!st.has_key;
+    $('keyState').textContent = hasKey ? ('已保存 ' + (st.key_hint || '')) : '未设置 Key';
+    var res = await api('models');
+    items = res.items || [];
+    meta = res.meta || {};
+    render();
+    return st;
+  }
+
+  async function syncAll(){
+    if (busy) return;
+    if (!hasKey){ say('先填写并保存 API Key', 'warn'); return; }
+    setBusy(true);
+    say('同步中…', 'warn');
+    try {
+      var page = 1, total = 1;
+      for (;;){
+        var res = await api('sync', {page: page});
+        total = res.total_pages || 1;
+        say('同步中 ' + page + '/' + total + '…', 'warn');
+        if (!res.has_more || page >= total) break;
+        page++;
+        if (page > 50) break;
+      }
+      var m = await api('models');
+      items = m.items || [];
+      meta = m.meta || {};
+      showLimit = 60;
+      render();
+      say('已同步 ' + items.length + ' 个模型' + (meta.tier ? '（' + meta.tier + ' 档）' : ''), 'ok');
+    } catch (err){
+      say(err.message || String(err), 'err');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  saveBtn.onclick = async function(){
+    if (busy) return;
+    setBusy(true);
+    try {
+      var res = await api('key', {key: keyInput.value.trim()});
+      keyInput.value = '';
+      hasKey = !!res.has_key;
+      $('keyState').textContent = hasKey ? ('已保存 ' + (res.key_hint || '')) : '未设置 Key';
+      if (hasKey){
+        say('Key 已保存', 'ok');
+        var m = await api('models');
+        items = m.items || []; meta = m.meta || {};
+        render();
+      } else {
+        items = []; meta = {};
+        say('Key 已清除', 'ok');
+        render();
+      }
+    } catch (err){
+      say(err.message || String(err), 'err');
+    } finally { setBusy(false); }
+  };
+  refreshBtn.onclick = syncAll;
+  qEl.addEventListener('input', function(){ showLimit = 60; render(); });
+  sortEl.addEventListener('change', render);
+
+  (async function(){
+    try {
+      var st = await loadAll();
+      if (st.has_key && !items.length) syncAll();
+    } catch (err){
+      say('读取状态失败：' + (err.message || err), 'err');
+      renderEmpty('读取失败', '检查扩展是否正常运行。');
+    }
+  })();
+})();
+</script>
+</body>
+</html>

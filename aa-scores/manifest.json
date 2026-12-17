@@ -1,0 +1,16 @@
+{
+  "id": "aa-scores",
+  "name": "AA 模型得分",
+  "version": "1.0.0",
+  "entry": "main",
+  "permissions": [
+    "net"
+  ],
+  "web": "web/index.html",
+  "icon": "icon.svg",
+  "color": "#22C55E",
+  "description": "查询 Artificial Analysis 的模型评测数据：智能指数、能力指数、价格与速度。数据缓存本地，支持搜索排序。",
+  "desktop": {
+    "group": "工具"
+  }
+}

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "Potential 扩展仓库",
-  "updated": "2026-12-16",
+  "updated": "2026-12-17",
   "extensions": [
     {
       "id": "example-remote-demo",
@@ -482,6 +482,23 @@
         "manifest.json",
         "main.py",
         "web/settings.html"
+      ]
+    },
+    {
+      "id": "aa-scores",
+      "name": "AA 模型得分",
+      "version": "1.0.0",
+      "description": "查询 Artificial Analysis 的模型评测数据：智能指数、能力指数、价格与速度。数据缓存本地，支持搜索排序。",
+      "color": "#22C55E",
+      "permissions": [
+        "net"
+      ],
+      "path": "aa-scores",
+      "files": [
+        "manifest.json",
+        "main.py",
+        "web/index.html",
+        "icon.svg"
       ]
     }
   ]

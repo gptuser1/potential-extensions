@@ -1,17 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#12251D"/>
-      <stop offset="1" stop-color="#0B1511"/>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#202B3F"/>
+      <stop offset="1" stop-color="#0C121E"/>
     </linearGradient>
-    <linearGradient id="a" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#4DE39A"/>
-      <stop offset="1" stop-color="#2E9E6B"/>
-    </linearGradient>
+    <radialGradient id="glow" cx=".18" cy=".12" r=".95">
+      <stop offset="0" stop-color="#3CCB92" stop-opacity=".26"/>
+      <stop offset="1" stop-color="#3CCB92" stop-opacity="0"/>
+    </radialGradient>
   </defs>
-  <rect width="96" height="96" rx="22" fill="url(#g)"/>
-  <path d="M14 30a6 6 0 0 1 6-6h18l7 8h31a6 6 0 0 1 6 6v6H14z" fill="#17362A" stroke="#2E9E6B" stroke-width="2"/>
-  <path d="M14 40h68l-6 34a6 6 0 0 1-6 5H26a6 6 0 0 1-6-5z" fill="url(#a)"/>
-  <rect x="38" y="55" width="20" height="4" rx="2" fill="#0B1511" opacity=".45"/>
-  <rect x="38" y="63" width="14" height="4" rx="2" fill="#0B1511" opacity=".35"/>
+  <rect width="64" height="64" rx="15" fill="url(#bg)"/>
+  <rect width="64" height="64" rx="15" fill="url(#glow)"/>
+  <rect x=".75" y=".75" width="62.5" height="62.5" rx="14.25" fill="none" stroke="#FFFFFF" stroke-opacity=".10" stroke-width="1.5"/>
+  <path d="M12 21 a5 5 0 0 1 5-5 h10 l4.5 5.5 H47 a5 5 0 0 1 5 5 V45 a5 5 0 0 1-5 5 H17 a5 5 0 0 1-5-5 z" fill="#FFFFFF" fill-opacity=".08" stroke="#E6EDF7" stroke-opacity=".88" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M21 34 h21 M21 41 h13" stroke="#3CCB92" stroke-width="3.2" stroke-linecap="round"/>
 </svg>

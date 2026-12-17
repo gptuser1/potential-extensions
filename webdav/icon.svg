@@ -1,8 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <rect width="64" height="64" rx="14" fill="#123024"/>
-  <path d="M18 22h28M18 32h28M18 42h28" stroke="#2E9E6B" stroke-width="3" stroke-linecap="round" fill="none"/>
-  <circle cx="16" cy="22" r="3" fill="#7CE0B0"/>
-  <circle cx="16" cy="32" r="3" fill="#7CE0B0"/>
-  <circle cx="16" cy="42" r="3" fill="#7CE0B0"/>
-  <path d="M40 50l8-18 8 18" stroke="#7CE0B0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#202B3F"/>
+      <stop offset="1" stop-color="#0C121E"/>
+    </linearGradient>
+    <radialGradient id="glow" cx=".18" cy=".12" r=".95">
+      <stop offset="0" stop-color="#3CCB92" stop-opacity=".26"/>
+      <stop offset="1" stop-color="#3CCB92" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="url(#bg)"/>
+  <rect width="64" height="64" rx="15" fill="url(#glow)"/>
+  <rect x=".75" y=".75" width="62.5" height="62.5" rx="14.25" fill="none" stroke="#FFFFFF" stroke-opacity=".10" stroke-width="1.5"/>
+  <path d="M12 21 a5 5 0 0 1 5-5 h10 l4.5 5.5 H47 a5 5 0 0 1 5 5 V45 a5 5 0 0 1-5 5 H17 a5 5 0 0 1-5-5 z" fill="#FFFFFF" fill-opacity=".08" stroke="#E6EDF7" stroke-opacity=".88" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M23 32 h15 M34 28 l4 4 -4 4" fill="none" stroke="#3CCB92" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M41 41 h-15 M30 37 l-4 4 4 4" fill="none" stroke="#3CCB92" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

@@ -1,7 +1,7 @@
 {
   "id": "repl",
   "name": "Python REPL",
-  "version": "1.5.4",
+  "version": "1.5.5",
   "entry": "main",
   "permissions": [
     "net",
@@ -18,5 +18,6 @@
   "description": "手机上的 Python 交互解释器：变量跨输入保留，可按 / 开头的虚拟路径执行文件，并通过跨扩展服务调用其他扩展",
   "desktop": {
     "group": "工具"
-  }
+  },
+  "icon": "icon.svg"
 }

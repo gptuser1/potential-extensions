@@ -1,7 +1,7 @@
 {
   "id": "gh-dispatch",
   "name": "GH 触发",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "entry": "main",
   "permissions": [
     "net"
@@ -11,5 +11,6 @@
   "description": "选择仓库与工作流，填写参数并跟踪 GitHub Actions 运行",
   "desktop": {
     "group": "工具"
-  }
+  },
+  "icon": "icon.svg"
 }

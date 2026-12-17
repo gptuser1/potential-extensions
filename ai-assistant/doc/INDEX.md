@@ -13,6 +13,6 @@
 > 与 `SERVICE.md`、`services.registry.json` 同一事实源；接口变更只改注释再跑生成器。
 
 约定速记：
-- 脚本一律写到 `/home/scripts/<名字>.py`（vfs 共享卷，repl 同一棵树可见）。
+- 脚本写到当前脚本目录（设置里的 script_dir；默认根下第一个可写卷的 `/scripts`）。根下卷名动态，先用 `ctx.vfs.list('/')` 查。
 - 你只负责生成脚本，**不执行**；执行由用户在扩展页点按钮触发。
-- 产物（图等）`savefig` 到 `/home/scripts/`，用户去「Matplotlib 绘图」或产物目录看。
+- 产物（图等）`savefig` 到脚本目录，用户去「Matplotlib 绘图」或产物目录看。

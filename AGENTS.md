@@ -56,8 +56,9 @@ App 从本仓库按需下载（只拉 `index.json` 里列出的文件），装�
 
 - `/` 恒为根目录；`ctx.vfs.list("/")` 返回根下的目录项，呈现为普通目录
   （`{name, dir:true, ...}`），不带卷名之外的任何元数据。
-- `/home` 恒为目录；`/home/a.txt` 就是该目录下的文件。扩展不拆首段、
-  不枚举目录项、不设默认项，URL / 表单里的路径直接原样交给 `ctx.vfs`。
+- `/` 是唯一固定节点；根下的目录项是当前已挂载的卷，卷名动态变化，
+  需用 `ctx.vfs.list("/")` 查。扩展不拆首段、不设默认项，
+  URL / 表单里的路径直接原样交给 `ctx.vfs`。
 - 接口与 `ctx.fs` 同构：`read_text/read_bytes/read_json/write_*/exists/is_file/
   is_dir/size/list/walk`。差别只有路径空间：`ctx.fs` 收相对路径，`ctx.vfs`
   收 `/` 开头路径；越界、`..`、控制字符由 `ctx.vfs` 统一裁定。

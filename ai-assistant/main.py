@@ -45,7 +45,7 @@ import requests
 
 from . import providers as providersmod
 
-DEFAULT_SCRIPT_DIR = "/home/scripts"   # 默认脚本目录；用户可在设置面板改（repl 需同树）
+DEFAULT_SCRIPT_DIR = ""                # 默认脚本目录（空=运行时取根下第一个可写卷的 /scripts）
 MAX_TURNS = 6                          # agent loop 最大轮数，防 read_doc 死循环
 CONFIG_KEY = "config"                  # ctx.kv 里存配置的键
 SESSIONS_KEY = "sessions"              # ctx.kv 里存多会话的键：{sid: session}
@@ -63,7 +63,7 @@ DEFAULT_SYSTEM_PROMPT = "返回 JSON：{message, scripts:[{name, content}]}。�
 
 # 文档约定目录：用户在 vfs 里放 .md，通过设置勾选哪些暴露给模型。
 # 与应用扩展数据隔离，不写死进提示词——模型只见到清单里的文件名。
-DOCS_DIR = "/home/ai-assistant/docs"
+DOCS_REL = "/ai-assistant/docs"        # 文档建议目录（相对某个卷根；卷名运行时动态取）
 
 DEFAULTS = {
     "provider": "cloudflare",              # 默认 Cloudflare 原生；openai=OpenAI 兼容
@@ -385,10 +385,38 @@ def _load_raw(ctx):
         return {}
 
 
+def _first_writable_volume(ctx):
+    """根下第一个可写卷的绝对路径；卷名是动态的，不能写死。"""
+    try:
+        for it in ctx.vfs.list("/") or []:
+            name = str(it.get("name") or "").strip()
+            if not name:
+                continue
+            root = "/" + name
+            try:
+                if ctx.vfs.is_writable(root):
+                    return root
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return ""
+
+
+def _default_script_dir(ctx):
+    vol = _first_writable_volume(ctx)
+    return (vol + "/scripts") if vol else ""
+
+
+def _docs_dir(ctx):
+    vol = _first_writable_volume(ctx)
+    return (vol + DOCS_REL) if vol else ""
+
+
 def _script_dir(ctx):
-    """脚本目录：vfs 虚拟绝对路径，默认 /home/scripts。校验后使用，非法回退默认。"""
+    """脚本目录：vfs 虚拟绝对路径；未配置时取根下第一个可写卷的 /scripts。"""
     raw = _load_raw(ctx)
-    return _norm_script_dir(raw.get("script_dir")) or DEFAULT_SCRIPT_DIR
+    return _norm_script_dir(raw.get("script_dir")) or _default_script_dir(ctx)
 
 
 def _norm_provider(value):
@@ -1630,7 +1658,7 @@ def setup(ctx):
                 pass
             items.append({"name": d["name"], "path": d["path"],
                           "lines": d["lines"], "content": content})
-        return {"ok": True, "docs": items, "suggest_dir": DOCS_DIR}
+        return {"ok": True, "docs": items, "suggest_dir": _docs_dir(ctx)}
 
     def docs_browse(path="/"):
         """浏览 vfs 目录，返回子目录 + .md 文件，供挑选要暴露的文档。"""

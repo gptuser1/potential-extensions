@@ -25,12 +25,12 @@ gen_service_docs.py — 从各扩展 main.py 顶部 docstring 的围栏块生成
            params:
              - {name: path, type: str, required: true, desc: "以 / 开头的 vfs 虚拟绝对路径"}
            returns:
-             success: {example: {ok: true, stdout: "", vars: [], path: "/home/scripts/plot.py"}, notes: ["..."]}
+             success: {example: {ok: true, stdout: "", vars: [], path: "/<卷名>/scripts/plot.py"}, notes: ["..."]}
              failure: {raises: false, example: {ok: false, error: "FileNotFoundError: ..."}}
            constraints: ["5s 看门狗", "共享持久命名空间"]
        side_effects: {vfs: "读取脚本；产物落共享卷"}
        example: |
-         ctx.use("repl.run").run_file("/home/scripts/plot.py")
+         ctx.use("repl.run").run_file("/<卷名>/scripts/plot.py")
     .. end-service-api::
 
 用法：

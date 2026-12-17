@@ -28,14 +28,14 @@
        signature: "run_file(path) -> dict"
        desc: 按 vfs 虚拟绝对路径读取一份 Python 脚本并执行，复用持久命名空间 ns。
        params:
-         - {name: path, type: str, required: true, desc: "以 / 开头的 vfs 虚拟绝对路径，如 /home/scripts/plot.py；相对路径/越界/含 .. 一律转 {ok:false}"}
+         - {name: path, type: str, required: true, desc: "以 / 开头的 vfs 虚拟绝对路径，如 /<卷名>/scripts/plot.py（卷名用 ctx.vfs.list('/') 查）；相对路径/越界/含 .. 一律转 {ok:false}"}
        returns:
          success:
-           example: {ok: true, stdout: "", stderr: "", result: null, showed: false, ms: 12.3, vars: ["x", "plt"], path: "/home/scripts/plot.py"}
+           example: {ok: true, stdout: "", stderr: "", result: null, showed: false, ms: 12.3, vars: ["x", "plt"], path: "/<卷名>/scripts/plot.py"}
            notes: ["result 仅末行是表达式时回显其值，否则 null", "vars 为执行后命名空间里非 __ 开头的名字"]
          failure:
            raises: false
-           example: {ok: false, error: "FileNotFoundError: /home/scripts/plot.py", ms: 1.0}
+           example: {ok: false, error: "FileNotFoundError: /<卷名>/scripts/plot.py", ms: 1.0}
        constraints: ["5s 看门狗：同步执行，单次约 5 秒上限", "无沙箱：与 repl UI 共享同一持久命名空间", "只走 vfs 虚拟绝对路径，不碰 ctx.fs 私有区"]
      - name: run
        signature: "run(code) -> dict"
@@ -47,12 +47,12 @@
          failure: {raises: false, example: {ok: false, error: "ZeroDivisionError: ..."}}
    side_effects: {ns: "脚本定义的变量/函数/import 在后续调用继续可用", vfs: "读取脚本；产物由脚本自行落共享卷"}
    example: |
-     ctx.vfs.write_text("/home/scripts/plot_y_x2.py",
+     ctx.vfs.write_text("/<卷名>/scripts/plot_y_x2.py",
          "import matplotlib; matplotlib.use('Agg')\n"
          "import matplotlib.pyplot as plt, numpy as np\n"
          "plt.plot(np.linspace(-5,5,400), np.linspace(-5,5,400)**2)\n"
-         "plt.savefig('/home/scripts/plot_y_x2.png')\n")
-     res = ctx.use("repl.run").run_file("/home/scripts/plot_y_x2.py")
+         "plt.savefig('/<卷名>/scripts/plot_y_x2.png')\n")
+     res = ctx.use("repl.run").run_file("/<卷名>/scripts/plot_y_x2.py")
      if not res["ok"]:
          ...  # 把 res["error"] 回灌给模型自检改脚本
 .. end-service-api::
@@ -81,9 +81,9 @@ def _help():
     return (
         "REPL 速查：\n"
         "  ctx.kv / ctx.db / ctx.fs   —— 无需权限，直接可用\n"
-        "  run_file('/home/scripts/demo.py') —— 按路径执行文件，变量留在同一命名空间\n"
+        "  run_file('/<卷名>/scripts/demo.py') —— 按路径执行文件，变量留在同一命名空间\n"
         "  路径输入框旁点「浏览」可逐级浏览 vfs 目录、点选文件自动填入路径\n"
-        "  ctx.vfs.list('/') 看根下目录；ctx.vfs.list('/home') 看该目录下文件\n"
+        "  ctx.vfs.list('/') 看根下当前挂载的卷；再 ctx.vfs.list('/<卷名>') 看该卷内容\n"
         "  r = ctx.use('matplotlib-plot.draw').draw(x='1 2 3', y='4 5 6')\n"
         "      —— 跨扩展服务调用：在 repl 里画图，切到绘图扩展能看到\n"
         "      （返回值含 base64 图，建议赋值给变量，别让它作为末行回显）\n"

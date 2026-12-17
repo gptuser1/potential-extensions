@@ -1,12 +1,12 @@
 """httpd — 把 ctx.vfs 的某个子目录暴露成回环地址上的只读静态站点。
 
 文件系统由内核的 ctx.vfs 提供一棵以 / 为根的树：
-    /                 虚拟根（不可作为站点根，也不直接对外）
-    /home             / 下的一个目录项
-    /home/index.html  home 目录里的文件
+    /                   虚拟根（不可作为站点根，也不直接对外）
+    /<卷名>             / 下的一个已挂载卷目录项
+    /<卷名>/index.html  该卷目录里的文件
 
-用户在主页从 / 下的目录项里选一个作为「站点根目录」（如 /home），存进 ctx.kv。
-URL 空间以该根目录为顶：访问 / 即列出根目录，/a.txt 映射到 /home/a.txt。
+用户在主页从 / 下的目录项里选一个作为「站点根目录」（如 /<卷名>），存进 ctx.kv。
+URL 空间以该根目录为顶：访问 / 即列出根目录，/a.txt 映射到 /<卷名>/a.txt。
 根目录未选、或 / 下没有任何目录项时，禁止启动并提示。
 
 扩展不认识卷、不拆首段、不枚举目录项：只把 URL 路径拼到所选根目录下，
@@ -34,7 +34,7 @@ HOST = "127.0.0.1"
 PORT = 31080
 VERSION = "1.3.1"
 
-ROOT_KEY = "root"  # ctx.kv 中保存所选站点根目录的键，取值形如 /home
+ROOT_KEY = "root"  # ctx.kv 中保存所选站点根目录的键，取值形如 /<卷名>
 
 MIME = {
     ".html": "text/html; charset=utf-8",
@@ -139,7 +139,7 @@ def _decode_path(raw_path):
 def _norm_root(raw):
     """规范化并校验站点根目录：必须是 / 下的一级目录，/ 本身与空值均视为未设置。
 
-    返回规范形式（如 /home，无尾斜杠）；非法返回空串。
+    返回规范形式（如 /<卷名>，无尾斜杠）；非法返回空串。
     """
     s = str(raw or "").strip()
     if not s or s == "/":
@@ -148,7 +148,7 @@ def _norm_root(raw):
         s = "/" + s
     s = s.rstrip("/")
     parts = [p for p in s.split("/") if p]
-    # 只允许一级：/home 合法；/home/x 与非法字符均拒绝。
+    # 只允许一级：/<卷名> 合法；/<卷名>/x 与非法字符均拒绝。
     if len(parts) != 1:
         return ""
     name = parts[0]
@@ -524,7 +524,7 @@ def setup(ctx):
         return {"ok": True, "roots": _list_roots(ctx.vfs), "root": _norm_root(ctx.kv.get(ROOT_KEY))}
 
     def set_root(path=""):
-        # path: "/home"；/ 本身与空值非法。保存后若在运行则重启生效。
+        # path: "/<卷名>"；/ 本身与空值非法。保存后若在运行则重启生效。
         root = _norm_root(path)
         if not root:
             return {"ok": False, "error": "根目录需为 / 下的一级目录，/ 本身不可选。", "status": _status(ctx)}

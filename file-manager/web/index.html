@@ -118,7 +118,7 @@ button{cursor:pointer}
   <button id="newpath">⌖ 新建路径</button>
 </div>
 
-<div class="note" id="rootNote">/ 是虚拟根节点，一级目录由挂载点自动生成，不能在此新建。请先进入一个挂载目录（如 /home）再操作。</div>
+<div class="note" id="rootNote">/ 是虚拟根节点，一级目录由挂载点自动生成，不能在此新建。请先进入一个挂载目录再操作。</div>
 <div id="errbar"></div>
 <div id="list"><div class="loading">加载中…</div></div>
 
@@ -139,7 +139,7 @@ button{cursor:pointer}
     <div class="head"><b id="formTitle">输入</b><button id="formClose">关闭</button></div>
     <div class="body">
       <div class="hintline" id="formHint"></div>
-      <label class="field"><span>路径（vfs 虚拟绝对路径）</span><input id="formInput" spellcheck="false" placeholder="/home/scripts/note.txt"></label>
+      <label class="field"><span>路径（vfs 虚拟绝对路径）</span><input id="formInput" spellcheck="false" placeholder="/<目录>/note.txt"></label>
     </div>
     <div class="foot">
       <button class="btn" id="formCancel">取消</button>
@@ -193,7 +193,7 @@ async function load(path){
     cwdEl.textContent = cur;
     $('#up').disabled = (parent == null);
     // 根是虚拟节点：其下条目由挂载点自动生成，不能在 / 下新建/删除。
-    // 只有进入挂载目录后（cur 指向 /home 或更深）才开放创建类操作。
+    // 只有进入挂载目录后（cur 指向某个挂载目录或更深）才开放创建类操作。
     const atRoot = (cur === '/');
     $('#rootNote').classList.toggle('show', atRoot);
     ['newfile','newdir','upload','newpath'].forEach(id => { $('#' + id).disabled = atRoot; });

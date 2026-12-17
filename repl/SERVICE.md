@@ -19,7 +19,7 @@
 
 | 参数 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `path` | str | 是 | 以 / 开头的 vfs 虚拟绝对路径，如 /home/scripts/plot.py；相对路径/越界/含 .. 一律转 {ok:false} |
+| `path` | str | 是 | 以 / 开头的 vfs 虚拟绝对路径，如 /<卷名>/scripts/plot.py（卷名用 ctx.vfs.list('/') 查）；相对路径/越界/含 .. 一律转 {ok:false} |
 
 
 返回（成功）：
@@ -36,7 +36,7 @@
     "x",
     "plt"
   ],
-  "path": "/home/scripts/plot.py"
+  "path": "/<卷名>/scripts/plot.py"
 }
 ```
 - result 仅末行是表达式时回显其值，否则 null
@@ -47,7 +47,7 @@
 ```json
 {
   "ok": false,
-  "error": "FileNotFoundError: /home/scripts/plot.py",
+  "error": "FileNotFoundError: /<卷名>/scripts/plot.py",
   "ms": 1.0
 }
 ```
@@ -97,12 +97,12 @@
 ## 调用示例
 
 ```python
-ctx.vfs.write_text("/home/scripts/plot_y_x2.py",
+ctx.vfs.write_text("/<卷名>/scripts/plot_y_x2.py",
     "import matplotlib; matplotlib.use('Agg')\n"
     "import matplotlib.pyplot as plt, numpy as np\n"
     "plt.plot(np.linspace(-5,5,400), np.linspace(-5,5,400)**2)\n"
-    "plt.savefig('/home/scripts/plot_y_x2.png')\n")
-res = ctx.use("repl.run").run_file("/home/scripts/plot_y_x2.py")
+    "plt.savefig('/<卷名>/scripts/plot_y_x2.png')\n")
+res = ctx.use("repl.run").run_file("/<卷名>/scripts/plot_y_x2.py")
 if not res["ok"]:
     ...  # 把 res["error"] 回灌给模型自检改脚本
 ```

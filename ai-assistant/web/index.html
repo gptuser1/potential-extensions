@@ -382,9 +382,9 @@
         <label>系统提示词（整体可编辑；默认只有输出契约）</label>
         <textarea id="cfg_system_prompt" rows="6" spellcheck="false"></textarea>
         <label>脚本目录（vfs 虚拟路径，点选不手输）</label>
-        <input id="cfg_script_dir" type="hidden" value="/home/scripts">
+        <input id="cfg_script_dir" type="hidden" value="">
         <div class="dirpick">
-          <div class="cur" id="dirCur">/home/scripts</div>
+          <div class="cur" id="dirCur">—</div>
           <button type="button" id="dirPick">选择目录</button>
         </div>
         <div id="dirBrowser" class="dir-browser" style="display:none">
@@ -1187,7 +1187,7 @@ async function openSettings(){
   setVal('cfg_thinking_level', cfg.thinking_level || 'off');
   setVal('cfg_strict_tools', String(cfg.strict_tools || 'true'));
   setVal('cfg_stream', String(cfg.stream === undefined ? 'true' : cfg.stream));
-  setVal('cfg_script_dir', cfg.script_dir || '/home/scripts');
+  setVal('cfg_script_dir', cfg.script_dir || '');
   showDir();
   dirBrowser.style.display = 'none';
   tip.style.display = accounts.length ? 'none' : 'block';

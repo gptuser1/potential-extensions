@@ -1,7 +1,7 @@
 {
   "id": "postman",
   "name": "轻量 Postman",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "entry": "main",
   "permissions": [
     "net"

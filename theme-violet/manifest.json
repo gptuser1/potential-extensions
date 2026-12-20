@@ -1,7 +1,7 @@
 {
   "id": "theme-violet",
   "name": "紫罗兰",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "entry": "main",
   "type": "theme",
   "theme": "theme.css",

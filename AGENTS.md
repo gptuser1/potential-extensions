@@ -114,6 +114,7 @@ README.md                  仓库说明
   main.py                  必填（entry 可指向别的模块）
   web/index.html           可选，有 web 字段才需要
   icon.svg                 可选，也可用 icon.png / icon.webp
+  icon-dark.svg            可选：深色主题下的变体（缺失时回退 icon.svg）
 ```
 
 `index.json` 结构：

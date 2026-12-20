@@ -1,7 +1,7 @@
 {
   "id": "wordcards",
   "name": "单词卡",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "entry": "main",
   "permissions": [],
   "web": "web/index.html",

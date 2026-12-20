@@ -1,9 +1,11 @@
 {
   "id": "postman",
   "name": "轻量 Postman",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "entry": "main",
-  "permissions": ["net"],
+  "permissions": [
+    "net"
+  ],
   "web": "web/index.html",
   "color": "#4C8DFF",
   "description": "手机上的轻量 HTTP 调试工具：自定义方法/头/请求体，查看状态码与响应，后端代发绕开 CORS",

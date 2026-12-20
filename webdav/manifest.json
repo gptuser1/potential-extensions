@@ -1,7 +1,7 @@
 {
   "id": "webdav",
   "name": "WebDAV 服务",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "entry": "main",
   "type": "app",
   "permissions": [

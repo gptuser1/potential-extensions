@@ -1,7 +1,7 @@
 {
   "id": "theme-midnight",
   "name": "午夜蓝",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "entry": "main",
   "type": "theme",
   "theme": "theme.css",

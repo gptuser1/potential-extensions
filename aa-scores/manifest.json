@@ -1,7 +1,7 @@
 {
   "id": "aa-scores",
   "name": "AA 模型得分",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "entry": "main",
   "permissions": [
     "net"

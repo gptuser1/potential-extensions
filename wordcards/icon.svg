@@ -1,22 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#202B3F"/>
-      <stop offset="1" stop-color="#0C121E"/>
-    </linearGradient>
-    <radialGradient id="glow" cx=".18" cy=".12" r=".95">
-      <stop offset="0" stop-color="#36C08E" stop-opacity=".26"/>
-      <stop offset="1" stop-color="#36C08E" stop-opacity="0"/>
-    </radialGradient>
-  </defs>
-  <rect width="64" height="64" rx="15" fill="url(#bg)"/>
-  <rect width="64" height="64" rx="15" fill="url(#glow)"/>
-  <rect x=".75" y=".75" width="62.5" height="62.5" rx="14.25" fill="none" stroke="#FFFFFF" stroke-opacity=".10" stroke-width="1.5"/>
-  <g transform="rotate(9 38 35)">
-    <rect x="21" y="18" width="28" height="34" rx="6" fill="#36C08E" opacity=".32"/>
+  <rect width="64" height="64" rx="16" fill="#FFE4EC"/>
+  <g transform="rotate(9 36 32)">
+    <rect x="22" y="11" width="30" height="38" rx="6" fill="#B83A60" fill-opacity=".32"/>
   </g>
-  <rect x="15" y="14" width="30" height="36" rx="6" fill="#F8FAFC"/>
-  <rect x="21" y="25" width="17" height="3.4" rx="1.7" fill="#36C08E"/>
-  <rect x="21" y="33" width="13" height="2.8" rx="1.4" fill="#64748B"/>
-  <rect x="21" y="39" width="17" height="2.8" rx="1.4" fill="#94A3B8"/>
+  <rect x="13" y="14" width="31" height="38" rx="6" fill="#B83A60"/>
+  <path d="M20 26h17M20 34h12" stroke="#FFE4EC" stroke-width="3.4" stroke-linecap="round"/>
 </svg>
